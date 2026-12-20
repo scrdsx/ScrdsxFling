@@ -9,11 +9,12 @@ local Config = __import("core/config")
 local Features = __import("core/features")
 local Scheduler = __import("core/scheduler")
 local F = __import("game/ftap")
+local Net = __import("game/net")
 local Units = __import("game/units")
 local Overlay = __import("ui/overlay")
 local Theme = __import("ui/theme")
 local Grab = __import("fling/grab")
-local Target -- fling/target imports after us; looked up lazily
+local Target, Aim -- imported after us; looked up at start
 
 local new = U.new
 local V2 = Vector2.new
@@ -23,6 +24,7 @@ local cfg
 
 local FLAG_COLOR = {
 	FRIEND = Color3.fromRGB(110, 214, 160), TARGET = Color3.fromRGB(255, 92, 110), ["IN YOUR HANDS"] = Color3.fromRGB(255, 200, 90),
+	HELD = Color3.fromRGB(255, 140, 90), AIM = Color3.fromRGB(120, 190, 255),
 	SITTING = Color3.fromRGB(170, 170, 170), RAGDOLL = Color3.fromRGB(255, 150, 70),
 }
 local FRIEND_COL, TARGET_COL = FLAG_COLOR.FRIEND, FLAG_COLOR.TARGET
@@ -108,10 +110,11 @@ local function slowRead(e, camPos, now)
 	if cfg.flags then
 		if e.target then f[#f + 1] = "TARGET" end
 		if e.friend then f[#f + 1] = "FRIEND" end
-		if u.root and F.owns(u.root) then f[#f + 1] = "IN YOUR HANDS" end
+		if Aim and Aim.target and Aim.target.plr == plr then f[#f + 1] = "AIM" end
+		if u.root and F.owns(u.root) then f[#f + 1] = "IN YOUR HANDS"
+		elseif Net.heldValue(plr) then f[#f + 1] = "HELD" end
 		if u.hum and u.hum.Sit then f[#f + 1] = "SITTING" end
-		local st = u.hum and u.hum:GetState()
-		if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown then f[#f + 1] = "RAGDOLL" end
+		if Net.ragdolled(m) then f[#f + 1] = "RAGDOLL" end
 	end
 	for i, k in ipairs(f) do
 		local c = FLAG_COLOR[k] or WHITE
@@ -280,7 +283,7 @@ end
 return Features.add({
 	id = "esp", page = "visuals", section = "Players", name = "Player ESP",
 	desc = "Boxes, names, health and info through walls",
-	long = "Draws every player through walls. Friends show mint, your Players-tab target red, everyone else in the accent colour. \"IN YOUR HANDS\" = you own their body right now.",
+	long = "Draws every player through walls. Friends show mint, your Players-tab target red, everyone else in the accent colour. Flags: HELD (someone has them), IN YOUR HANDS, RAGDOLL, AIM (your aim target).",
 	keywords = "esp wallhack box names health tracers",
 	settings = {
 		{ key = "box", type = "choice", name = "Box", options = { "Corners", "Full", "Off" }, default = "Corners" },
@@ -304,6 +307,7 @@ return Features.add({
 	start = function(c)
 		cfg = c
 		Target = __import("fling/target")
+		Aim = __import("aim/aim")
 		layer = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Parent = Overlay.gui() })
 		local job = Scheduler.render("esp", frame, c.rate > 0 and c.rate or nil)
 		Config.on("esp", "rate", function(v) job.hz = v > 0 and v or nil end)

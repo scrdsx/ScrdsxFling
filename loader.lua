@@ -4,7 +4,7 @@
 local env = getgenv and getgenv() or _G
 local BASE = env.SFlingBase or "https://raw.githubusercontent.com/scrdsx/ScrdsxFling/main/"
 local LOCAL = env.SFlingLocal
-local MODULES = { "core/config", "core/features", "core/icons", "core/keys", "core/logo", "core/maid", "core/scheduler", "core/state", "core/util", "fling/grab", "fling/target", "game/ftap", "game/learn", "game/units", "menu/hud", "menu/settings", "movement/move", "player/ghost", "player/protect", "ui/controls", "ui/overlay", "ui/theme", "ui/window", "visuals/chams", "visuals/esp", "main" } -- written by build.py (every file in src/); main last
+local MODULES = { "aim/aim", "core/config", "core/features", "core/icons", "core/keys", "core/logo", "core/maid", "core/scheduler", "core/state", "core/util", "fling/grab", "fling/hand", "fling/target", "game/ftap", "game/net", "game/units", "menu/hud", "menu/settings", "movement/move", "player/ghost", "player/protect", "toys/toys", "ui/controls", "ui/overlay", "ui/theme", "ui/window", "visuals/chams", "visuals/esp", "main" } -- written by build.py (every file in src/); main last
 
 -- raw.githubusercontent.com caches files for ~5 minutes (and some executors cache on top), so a plain
 -- fetch can hand back an old release. Pin to the latest commit SHA instead: those URLs never go stale.

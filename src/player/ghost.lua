@@ -154,7 +154,7 @@ function Ghost.active() return hb ~= nil and active() end
 Features.add({
 	id = "ghost", page = "player", section = "Desync", name = "Ghost",
 	desc = "Everyone else sees you somewhere you're not",
-	long = "Desync. Your client sends the server a fake position every frame and puts the real one back before you see it. Underground / Sky make you impossible to click, so nobody can grab you. Freeze and Jitter make you look lagged out.",
+	long = "Desync. Your client sends the server a fake position every frame and puts the real one back before you see it. Underground / Sky make you impossible to click, so nobody can grab you (the game's grab is a ray from their camera). Freeze and Jitter make you look lagged out. Sky may get you a \"Flying\" server flag and Jitter a \"moved quickly\" one: turn on Anti-correction.",
 	keywords = "desync invisible invincible lag fake position antigrab ghost",
 	settings = {
 		{ key = "mode", type = "choice", name = "What others see", options = { "Underground", "Sky", "Freeze", "Jitter", "Spin" }, default = "Underground" },

@@ -8,20 +8,26 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/scrdsx/ScrdsxFling/ma
 
 RightShift toggles the menu.
 
-- **Player:** Ghost (desync: others see you underground / in the sky / frozen / jittering / spinning; a local outline shows where
-  the server thinks you are), Anti-grab, Anti-ragdoll, Anti-void, Anti-fling.
-- **Fling:** Grab learner, Strength (launch whatever you let go of), Fling aura, Pin (freeze held toys in the air to build).
-- **Players:** pick a player -> Fling, Bring, Void, Go to, Spectate, Loop fling.
-- **Visuals:** ESP (box, name, health, distance, flags: TARGET / FRIEND / IN YOUR HANDS / RAGDOLL, off-screen arrows), chams.
+- **Player:** Ghost (desync: others see you underground / in the sky / frozen / jittering / spinning, with a local marker),
+  Anti-grab (spams the game's own `Struggle`), Anti-correction (blocks the server's freeze / teleport-back and logs every flag),
+  Anti-ragdoll, Anti-void, Anti-fling.
+- **Aim:** FOV target, Grab aimbot (camera onto the target inside reach), Trigger grab, Silent grab (Q: long-range grab with the
+  real grab calls, Q again throws, X drops, I/O distance), Throw aim (ballistic arc with lead), Trajectory preview.
+- **Fling:** Strength (overrides the game's 100 studs/s throw cap), Fling aura (away / void / sky), Custom grab carry settings.
+- **Players:** pick a player -> Fling, Bring, Void, Sky, Go to, Spectate, Loop fling.
+- **Toys:** Toy spawner (in front / at crosshair), Spawn loop, Clear my toys, Pin (freeze held toys in the air to build), Toy ESP.
+- **Visuals:** ESP (box, name, health, distance, HELD / IN YOUR HANDS / RAGDOLL / AIM / TARGET / FRIEND flags, arrows), chams.
 - **Movement:** speed, fly, noclip, infinite jump, click teleport.
 
-## How it knows things
-- "Held" / "we own it" = `BasePart.ReceiveAge == 0` (or `isnetworkowner`). Grabbing in FTAP hands the grabber network ownership.
-- No remote names are hardcoded. The **Grab learner** watches the game's own `FireServer` while you grab something once and
-  replays that call on other parts (`ScrdsxFling/learned.json`). The struggle remote is found by name (`struggle`) or skipped.
+## Game facts (from the 2026-12-20 ScrdsxDumper dump, place version 6005)
+See the header of `src/game/net.lua`: grab = `GrabEvents.CreateGrabLine(part, offset)` -> `ExtendGrabLine(dist)` ->
+`SetNetworkOwner(part, camera.CFrame)`, release = `DestroyGrabLine(part)`, throw = client-side velocity clamped 50..100,
+reach 20 (30 with Farther Reach), `LocalPlayer.IsHeld`, `CharacterEvents.Struggle`, toy spawn/destroy remotes, and the server's
+correction reasons (NonsenseGrab, GotMovedQuickly, GotTeleported, TeleportedOtherPlayer, MovedOtherPlayerTooQuickly, Flying).
 
 ## Not verified
-Nothing has been run in a live server yet. The probe (`tools/probes/fling_probe.lua`) records remotes, value changes and
-ownership flips while you grab / get grabbed; its report decides what to fix first.
+Nothing has been run in a live server. Unknown until tested: whether the server accepts grabs past reach with a spoofed camera
+position (it may answer NonsenseGrab), how fast a held player may be moved before MovedOtherPlayerTooQuickly, and whether
+toys spawn at a far "at crosshair" camera. Anti-correction's flag log is how to find out.
 
 `python build.py` writes the module list into loader.lua and bundles `dist/ScrdsxFling.lua`.

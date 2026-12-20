@@ -61,6 +61,9 @@ Features.add({
 			if Ghost.active() then st[#st + 1] = ('<font color="#%s">ghost</font>'):format(U.hex(Theme.c.accent)) end
 			if Protect.grabbed then st[#st + 1] = '<font color="#ff5c6e">held</font>' end
 			lines[#lines + 1] = row("State", #st > 0 and table.concat(st, " · ") or "normal")
+			if Protect.corrections and Protect.corrections.count > 0 then
+				lines[#lines + 1] = row("Flags", ('<font color="#ff9646">%d</font>  %s'):format(Protect.corrections.count, Protect.corrections.last))
+			end
 			if cfg.pos then
 				local r = U.lp.Character and U.lp.Character:FindFirstChild("HumanoidRootPart")
 				if r then

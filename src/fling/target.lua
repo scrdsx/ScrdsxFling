@@ -1,5 +1,5 @@
 -- Players tab: pick one player and fling / bring / void / loop-fling / spectate / go to them.
--- The grab actions use the learned grab (Fling > Grab learner); Go to and Spectate need nothing.
+-- Fling / Bring / Void / Sky use the game's real grab calls through the Hand (fling/hand); Go to and Spectate need nothing.
 local U = __import("core/util")
 local Config = __import("core/config")
 local Features = __import("core/features")
@@ -22,7 +22,8 @@ local function run(mode, ctx)
 	if not (plr and plr:IsA("Player")) then ctx.notify("Pick a player first", "warn", 2); return end
 	task.spawn(function()
 		local ok, why = Grab.act(plr, mode, { power = cfg.power, approach = cfg.approach })
-		if ok then ctx.notify(("%s <b>%s</b>"):format(mode == "fling" and "Flung" or mode == "bring" and "Brought" or "Voided", plr.DisplayName), "good", 2)
+		local VERB = { fling = "Flung", bring = "Brought", void = "Voided", sky = "Launched" }
+		if ok then ctx.notify(("%s <b>%s</b>"):format(VERB[mode] or "Did", plr.DisplayName), "good", 2)
 		else ctx.notify(tostring(why), "bad", 4) end
 	end)
 end
@@ -41,15 +42,16 @@ end
 Features.add({
 	id = "target", page = "players", section = "Target", name = "Target", toggle = false,
 	desc = "One player: fling, bring, void, spectate, go to",
-	long = "Pick a player, then use the buttons. Fling / Bring / Void grab them with the learned grab, so teach the Grab learner once. \"Go to them first\" walks you next to them for the grab and puts you back after.",
+	long = "Pick a player, then use the buttons. Fling / Bring / Void / Sky grab them with the game's own grab calls. Your reach is 20 studs: further than that, \"Go to them first\" hops you next to them and back (the server may log GotTeleported), or the Custom grab long-range spoof tries it from where you stand.",
 	keywords = "player target fling bring void kill spectate goto teleport",
 	settings = {
 		{ key = "player", type = "choice", name = "Player", options = F.playerNames, default = "(nobody)" },
 		{ key = "power", type = "slider", name = "Fling power", min = 200, max = 6000, step = 100, suffix = " studs/s", default = 2000 },
-		{ key = "approach", type = "toggle", name = "Go to them first (then come back)", default = true },
+		{ key = "approach", type = "toggle", name = "Go to them first when out of reach (then come back)", default = false },
 		{ type = "button", name = "Fling", run = function(_, ctx) run("fling", ctx) end },
 		{ type = "button", name = "Bring to me", run = function(_, ctx) run("bring", ctx) end },
 		{ type = "button", name = "Send to the void", danger = true, run = function(_, ctx) run("void", ctx) end },
+		{ type = "button", name = "Launch to the sky", run = function(_, ctx) run("sky", ctx) end },
 		{ type = "button", name = "Go to them", run = function(_, ctx)
 			local plr = picked()
 			local r = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
@@ -66,7 +68,9 @@ Features.add({
 			local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 			local me = F.root()
 			local d = (r and me) and math.floor((r.Position - me.Position).Magnitude) .. " studs away" or "no character"
-			return ("%s (@%s)  ·  %s%s"):format(plr.DisplayName, plr.Name, d, Grab.isFriend(plr) and "  ·  friend" or "")
+			local Net = __import("game/net")
+			return ("%s (@%s)  ·  %s%s%s"):format(plr.DisplayName, plr.Name, d, Grab.isFriend(plr) and "  ·  friend" or "",
+				Net.heldValue(plr) and "  ·  being held" or "")
 		end },
 	},
 	status = function(c) return c.player ~= "(nobody)" and c.player or "" end,
@@ -88,7 +92,7 @@ Features.add({
 	keywords = "loop fling target repeat annoy",
 	settings = {
 		{ key = "every", type = "slider", name = "Every", min = 0.5, max = 10, step = 0.5, suffix = " s", default = 2 },
-		{ key = "mode", type = "choice", name = "Do what", options = { "Fling", "Void", "Bring" }, default = "Fling" },
+		{ key = "mode", type = "choice", name = "Do what", options = { "Fling", "Void", "Sky", "Bring" }, default = "Fling" },
 	},
 	status = function(c) return c.enabled and (cfg and cfg.player or "") or "" end,
 	start = function(c)
@@ -101,7 +105,6 @@ Features.add({
 			task.spawn(Grab.act, plr, c.mode:lower(), { power = cfg.power, approach = cfg.approach })
 		end, 10)
 	end,
-	onToggle = function(on) __import("game/learn").need(on) end,
 })
 
 local _ = State

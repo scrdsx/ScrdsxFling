@@ -1,6 +1,5 @@
 -- Protection: anti-grab, anti-ragdoll, anti-void, anti-fling.
--- "Grabbed" = someone else owns our root's physics (see game/ftap F.held). That is how a grab moves you in FTAP; the struggle remote is
--- looked up by name ("struggle") and only fired if the game has one, never guessed.
+-- Protection: anti-grab, anti-correction, anti-ragdoll, anti-void, anti-fling. Game facts in game/net.lua.
 local U = __import("core/util")
 local Features = __import("core/features")
 local Scheduler = __import("core/scheduler")
@@ -9,6 +8,7 @@ local Maid = __import("core/maid")
 local F = __import("game/ftap")
 local Units = __import("game/units")
 local Ghost = __import("player/ghost")
+local Net = __import("game/net")
 
 local lp = U.lp
 local maid = Maid.new()
@@ -18,29 +18,28 @@ local Protect = { grabbed = false, grabs = 0 }
 local safe = { cf = nil, at = 0 }
 Scheduler.heartbeat("protect.safe", function()
 	local ok, h, r = F.alive()
-	if not ok or Protect.grabbed or F.held() then return end
+	if not ok or Protect.grabbed or F.held() or Net.isHeld() then return end
 	if h.FloorMaterial ~= Enum.Material.Air and r.Position.Y > F.voidY() + 60 and r.AssemblyLinearVelocity.Magnitude < 80 then
 		safe.cf, safe.at = r.CFrame, os.clock()
 	end
 end, 4)
 
 -- ANTI-GRAB --------------------------------------------------------------------------------------------------------------------------
-local heldSince, lastStruggle, preGrab = 0, 0, nil
+-- Held = LocalPlayer.IsHeld (the game's own flag, set by the server), backed up by "someone else owns our root".
+-- The game's escape is CharacterEvents.Struggle:FireServer() (HumanoidStateTypeByGettingFlung "doStruggle"); while you're held it
+-- also sets Humanoid.Sit and turns jumping off.
+local lastStruggle, preGrab = 0, nil
 Features.add({
 	id = "antigrab", page = "player", section = "Protection", name = "Anti-grab",
-	desc = "Fights back when someone picks you up",
-	long = "Notices the moment another player owns your body (that's what a grab is). It spams the game's struggle remote if it has one, and the instant you're free again it kills the throw velocity and can put you back where you stood. Ghost (Underground) stops grabs before they happen.",
-	keywords = "antigrab grab struggle protect fling throw",
+	desc = "Breaks free the moment someone picks you up",
+	long = "Spams the game's own Struggle escape while you're held, and the instant you're free kills the throw velocity and can put you back where you were grabbed. Ghost (Underground) stops grabs before they happen.",
+	keywords = "antigrab grab struggle protect fling throw escape",
 	settings = {
-		{ key = "struggle", type = "toggle", name = "Spam the game's struggle remote", default = true },
+		{ key = "rate", type = "slider", name = "Struggles per second", min = 2, max = 30, step = 1, default = 12 },
 		{ key = "cancelThrow", type = "toggle", name = "Kill throw velocity when released", default = true },
-		{ key = "snapBack", type = "toggle", name = "Teleport back to where you were grabbed", default = true },
+		{ key = "snapBack", type = "toggle", name = "Walk back to where you were grabbed", default = false },
 		{ key = "ghost", type = "toggle", name = "Ghost for 2 s after you get free", default = true },
 		{ key = "toast", type = "toggle", name = "Notify on grab", default = true },
-		{ type = "info", name = "Struggle remote", get = function()
-			local r = F.findRemote("struggle")
-			return r and r:GetFullName() or "none found in ReplicatedStorage"
-		end },
 	},
 	status = function(c)
 		if not c.enabled then return "" end
@@ -51,36 +50,98 @@ Features.add({
 			if not c.enabled then Protect.grabbed = false; return end
 			local ok, h, r = F.alive()
 			if not ok then Protect.grabbed = false; return end
-			local held = F.held()
+			local held = Net.isHeld() or F.held()
 			local now = os.clock()
 			if held and not Protect.grabbed then
-				Protect.grabbed, heldSince = true, now
+				Protect.grabbed = true
 				Protect.grabs = Protect.grabs + 1
 				preGrab = safe.cf
-				if c.toast then State.notify("<b>Grabbed</b> - fighting it", "warn", 1.5) end
+				if c.toast then State.notify("<b>Grabbed</b> - struggling", "warn", 1.5) end
 			end
 			if held then
-				if c.struggle and now - lastStruggle > 0.08 then
+				if now - lastStruggle > 1 / c.rate then
 					lastStruggle = now
-					local rem = F.findRemote("struggle")
-					if rem then pcall(rem.FireServer, rem) end
+					Net.struggle()
 				end
-				pcall(function() h.Sit = false end)
 				return
 			end
 			if Protect.grabbed then
-				-- we own ourselves again
 				Protect.grabbed = false
-				if c.cancelThrow then
+				if c.cancelThrow and F.owns(r) then
 					r.AssemblyLinearVelocity = Vector3.zero
 					r.AssemblyAngularVelocity = Vector3.zero
 				end
-				if c.snapBack and preGrab then r.CFrame = preGrab end
+				if c.snapBack and preGrab then h:MoveTo(preGrab.Position) end
 				pcall(h.ChangeState, h, Enum.HumanoidStateType.GettingUp)
 				if c.ghost then Ghost.force(2) end
 			end
 		end)
 	end,
+})
+
+-- ANTI-CORRECTION --------------------------------------------------------------------------------------------------------------------
+-- The server's anti-cheat answers through GameCorrectionEvents: GameCorrectionsNotify(reason) shows a banner, StopAllVelocity()
+-- and TeleportToGround(cf) are carried out by YOUR client (the StopVelocity script in your character). Blocking those two client
+-- listeners means the server can flag you but can't freeze or move you.
+local corr = { count = 0, last = "none", log = {} }
+Protect.corrections = corr
+local blocked = {}
+local function setBlocked(on)
+	for _, name in ipairs({ "GameCorrectionEvents.StopAllVelocity", "GameCorrectionEvents.TeleportToGround" }) do
+		local r = Net.ev(name)
+		if r and getconnections then
+			local ok, list = pcall(getconnections, r.OnClientEvent)
+			if ok and type(list) == "table" then
+				for _, conn in ipairs(list) do
+					if on then
+						if pcall(function() conn:Disable() end) then blocked[conn] = true end
+					elseif blocked[conn] then
+						pcall(function() conn:Enable() end)
+						blocked[conn] = nil
+					end
+				end
+			end
+		end
+	end
+end
+Features.add({
+	id = "anticorrect", page = "player", section = "Protection", name = "Anti-correction",
+	desc = "The server can't freeze you or teleport you back",
+	long = "Turns off the two game listeners that carry out the server's corrections (StopAllVelocity, TeleportToGround) and logs every flag the server raises (NonsenseGrab, Flying, GotTeleported, MovedOtherPlayerTooQuickly...) so you can see which feature tripped it.",
+	keywords = "anticheat correction teleport freeze flags log",
+	settings = {
+		{ key = "block", type = "toggle", name = "Block freeze / teleport-back", default = true },
+		{ key = "toast", type = "toggle", name = "Notify every server flag", default = true },
+		{ type = "info", name = "Last flags", mono = true, get = function()
+			if #corr.log == 0 then return "none yet" end
+			return table.concat(corr.log, "\n")
+		end },
+	},
+	status = function(c) return c.enabled and (corr.count .. " flags") or "" end,
+	start = function(c)
+		task.spawn(function()
+			local n = U.RS:WaitForChild("GameCorrectionEvents", 30)
+			n = n and n:WaitForChild("GameCorrectionsNotify", 10)
+			if not n then return end
+			maid:give(n.OnClientEvent:Connect(function(reason)
+				corr.count = corr.count + 1
+				corr.last = tostring(reason)
+				table.insert(corr.log, 1, os.date("%H:%M:%S") .. "  " .. corr.last)
+				if #corr.log > 8 then table.remove(corr.log) end
+				if c.enabled and c.toast then
+					State.notify(("<b>Server flag</b>: %s"):format(Net.CORRECTION_TEXT[corr.last] or corr.last), "bad", 4)
+				end
+			end))
+		end)
+		-- the StopVelocity script lives in the character: block its new connections after every respawn
+		maid:give(lp.CharacterAdded:Connect(function()
+			task.wait(2)
+			if c.enabled and c.block then setBlocked(true) end
+		end))
+		__import("core/config").on("anticorrect", "block", function(v) if c.enabled then setBlocked(v) end end)
+	end,
+	onToggle = function(on, c) setBlocked(on and c.block) end,
+	stop = function() setBlocked(false) end,
 })
 
 -- ANTI-RAGDOLL -----------------------------------------------------------------------------------------------------------------------
@@ -104,7 +165,7 @@ end
 Features.add({
 	id = "antiragdoll", page = "player", section = "Protection", name = "Anti-ragdoll",
 	desc = "Get straight back up after a hit",
-	long = "Turns off the ragdoll / falling-down states on your humanoid and stands you up whenever the game flops you (unless someone is holding you).",
+	long = "Stands you back up whenever your humanoid flops (unless someone is holding you). The game's own ragdoll is a server flag (Humanoid.Ragdolled) with server-side joints, so a hard ragdoll from a hit can still knock you over for a moment.",
 	keywords = "ragdoll knock stand up",
 	start = function(c)
 		hookHum(c)
@@ -159,7 +220,7 @@ local function stepped()
 	local fling = Features.byId.antifling.cfg
 	if not (void.enabled or fling.enabled) then return end
 	local ok, _, r = F.alive()
-	if not ok or F.held() then return end
+	if not ok or F.held() or Net.isHeld() then return end
 	if void.enabled and r.Position.Y < F.voidY() + void.margin and safe.cf then
 		r.CFrame = safe.cf
 		r.AssemblyLinearVelocity, r.AssemblyAngularVelocity = Vector3.zero, Vector3.zero

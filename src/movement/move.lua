@@ -47,7 +47,7 @@ local flying = false
 Features.add({
 	id = "fly", page = "movement", section = "Move", name = "Fly",
 	desc = "WASD to fly, Space up, Ctrl down",
-	long = "Flies where the camera looks. Space goes up, Left Ctrl goes down. Gravity is cancelled while it's on.",
+	long = "Flies where the camera looks. Space goes up, Left Ctrl goes down. The server flags \"Flying\" (see Anti-correction), so keep it short.",
 	keywords = "fly flight air",
 	settings = {
 		{ key = "speed", type = "slider", name = "Fly speed", min = 10, max = 200, step = 5, suffix = " studs/s", default = 50 },

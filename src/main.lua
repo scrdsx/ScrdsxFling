@@ -18,7 +18,7 @@ local Window = __import("ui/window")
 -- features register themselves on import; this order is the order of the rows
 for _, m in ipairs({
 	"player/ghost", "player/protect",
-	"fling/grab", "fling/target",
+	"fling/grab", "aim/aim", "fling/target", "toys/toys",
 	"visuals/esp", "visuals/chams",
 	"movement/move",
 	"menu/settings", "menu/hud",
@@ -37,8 +37,10 @@ local win = Window.new({ version = "v" .. version })
 State.notify = function(text, kind, secs) win:notify(text, kind, secs) end
 for _, p in ipairs({
 	{ id = "player", name = "Player", icon = 10, subtitle = "Ghost desync and protection - nobody grabs you" },
-	{ id = "fling", name = "Fling", icon = 14, subtitle = "Throw harder, fling aura, pin toys to build" },
-	{ id = "players", name = "Players", icon = 2, subtitle = "Pick someone: fling, bring, void, loop, spectate" },
+	{ id = "aim", name = "Aim", icon = 4, subtitle = "Grab aimbot, trigger grab, silent long-range grab, aimed throws" },
+	{ id = "fling", name = "Fling", icon = 14, subtitle = "Strength, fling aura and how the custom grab carries" },
+	{ id = "players", name = "Players", icon = 2, subtitle = "Pick someone: fling, bring, void, sky, loop, spectate" },
+	{ id = "toys", name = "Toys", icon = 13, subtitle = "Spawn toys, pin them in the air to build, toy ESP" },
 	{ id = "visuals", name = "Visuals", icon = 3, subtitle = "Players through walls" },
 	{ id = "movement", name = "Movement", icon = 7, subtitle = "Speed, fly, noclip, click teleport" },
 	{ id = "settings", name = "Settings", icon = 9, section = "CLIENT", subtitle = "Menu, profiles, interface and performance" },
@@ -49,15 +51,19 @@ win:setPage("player")
 -- status bar
 local Ghost = __import("player/ghost")
 local Protect = __import("player/protect")
-local Grab = __import("fling/grab")
-local Learn = __import("game/learn")
+local Hand = __import("fling/hand")
+local Net = __import("game/net")
+local Aim = __import("aim/aim")
 local Hud = __import("menu/hud")
 win:setStatusSource(function()
 	local parts = {}
-	if Protect.grabbed or F.held() then parts[#parts + 1] = '<font color="#ff5c6e"><b>HELD</b></font>' end
+	if Net.isHeld() or F.held() then parts[#parts + 1] = '<font color="#ff5c6e"><b>HELD</b></font>' end
 	if Ghost.active() then parts[#parts + 1] = ('<font color="#%s"><b>GHOST</b></font>'):format(U.hex(Theme.c.accent)) end
-	if Grab.held then parts[#parts + 1] = "holding " .. Grab.held.Name end
-	parts[#parts + 1] = "grab " .. Learn.status()
+	local held = Hand.anyHeld()
+	if held then parts[#parts + 1] = "holding " .. held.Name end
+	if Aim.target then parts[#parts + 1] = "aim " .. Aim.target.plr.DisplayName end
+	parts[#parts + 1] = "reach " .. Net.reach()
+	if Protect.corrections.count > 0 then parts[#parts + 1] = ('<font color="#ff9646">%d flags</font>'):format(Protect.corrections.count) end
 	parts[#parts + 1] = Hud.fps .. " fps  " .. Hud.ping .. " ms"
 	return table.concat(parts, '  <font color="#5e6478">·</font>  ')
 end)
