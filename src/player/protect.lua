@@ -144,6 +144,76 @@ Features.add({
 	stop = function() setBlocked(false) end,
 })
 
+-- KICK GUARD ------------------------------------------------------------------------------------------------------------------------
+-- A kick from the SERVER can't be stopped from the client. What can be done: block kicks that the game's own LocalScripts ask for
+-- (LocalPlayer:Kick() from a client anti-cheat), and write down every kick with what was running, so the cause can be found.
+local kickLog = { blocked = 0, last = "none" }
+Protect.kicks = kickLog
+local kickHooked = false
+local function hookKick(c)
+	if kickHooked or not (hookmetamethod and getnamecallmethod and checkcaller) then return end
+	kickHooked = true
+	local cc = newcclosure or function(f) return f end
+	local old
+	old = hookmetamethod(game, "__namecall", cc(function(self, ...)
+		if self == lp and not checkcaller() and getnamecallmethod() == "Kick" and c.enabled and c.block then
+			kickLog.blocked = kickLog.blocked + 1
+			kickLog.last = tostring((...))
+			task.defer(State.notify, "<b>Kick guard</b>: blocked a client kick (" .. kickLog.last .. ")", "warn", 5)
+			return nil
+		end
+		return old(self, ...)
+	end))
+	if hookfunction then
+		pcall(function()
+			local oldKick
+			oldKick = hookfunction(lp.Kick, cc(function(self, ...)
+				if self == lp and not checkcaller() and c.enabled and c.block then
+					kickLog.blocked = kickLog.blocked + 1
+					kickLog.last = tostring((...))
+					return nil
+				end
+				return oldKick(self, ...)
+			end))
+		end)
+	end
+end
+local function writeKick(msg)
+	if not writefile then return end
+	local on = {}
+	for _, f in ipairs(Features.list) do if f.toggle and f.cfg.enabled then on[#on + 1] = f.name end end
+	local lines = {
+		os.date("%Y-%m-%d %H:%M:%S") .. "  kicked: " .. tostring(msg),
+		"  on: " .. table.concat(on, ", "),
+		"  server flags this session: " .. corr.count .. " (last: " .. table.concat(corr.log, " | ") .. ")",
+		"",
+	}
+	pcall(function()
+		U.ensureDir(U.DIR)
+		local file = U.DIR .. "/kicks.txt"
+		local old = (isfile and isfile(file) and readfile(file)) or ""
+		writefile(file, table.concat(lines, "\n") .. "\n" .. old)
+	end)
+end
+Features.add({
+	id = "kickguard", page = "player", section = "Protection", name = "Kick guard", default = true,
+	desc = "Blocks client-side kicks and logs every kick to a file",
+	long = "Stops the game's own client scripts from kicking you (LocalPlayer:Kick). Kicks done by the server can't be blocked from the client; those get written to ScrdsxFling/kicks.txt with what you had on and the server flags that came before, so we can see which feature trips it.",
+	keywords = "kick ban guard anticheat log",
+	settings = {
+		{ key = "block", type = "toggle", name = "Block client kicks", default = true },
+		{ key = "log", type = "toggle", name = "Write kicks to ScrdsxFling/kicks.txt", default = true },
+		{ type = "info", name = "Blocked", get = function() return kickLog.blocked .. " (last: " .. kickLog.last .. ")" end },
+	},
+	status = function(c) return c.enabled and (kickLog.blocked > 0 and (kickLog.blocked .. " blocked") or "armed") or "" end,
+	start = function(c)
+		hookKick(c)
+		maid:give(game:GetService("GuiService").ErrorMessageChanged:Connect(function(msg)
+			if msg and msg ~= "" and c.log then writeKick(msg) end
+		end))
+	end,
+})
+
 -- ANTI-RAGDOLL -----------------------------------------------------------------------------------------------------------------------
 local RAG = { Enum.HumanoidStateType.Ragdoll, Enum.HumanoidStateType.FallingDown }
 local ragConn

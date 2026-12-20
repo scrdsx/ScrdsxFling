@@ -1,10 +1,10 @@
--- The menu. Layout:
---   header   logo, "Scrdsx" over "FLING THINGS AND PEOPLE", search in the middle, "N active", version pill (accent), minimise, close
---   sidebar  filled pill tabs with icons; the open tab is an accent gradient. Account block at the bottom.
---   content  two columns of section cards. A card = accent bar + section title, then one row per feature:
---            name, live status, hotkey chip, chevron (settings), switch. Click the row to toggle, the chevron (or right click) to
---            open its settings right under it. A hint line at the bottom shows what the hovered feature does.
---   search   matches across every tab, grouped by tab.
+-- The menu: Herbata's colours and calm look, two columns of section cards per tab.
+--   header   logo, name, version pill | "N active" pill, search, close. Hairline under it.
+--   sidebar  plain rows (icon, name, count); one highlight (panel fill + accent bar) slides to the open tab.
+--   content  two columns of section cards (one per feature section). Each feature is a row: name, live status, hotkey chip,
+--            chevron, switch. Click the row to toggle; the chevron (or right click) slides its settings open under it.
+--   motion   the window fades + scales in and out, tabs cross-fade with a small rise, settings expand and collapse in height,
+--            hovers and the "on" dot ease. Fades use a CanvasGroup only while animating, so text stays sharp the rest of the time.
 -- Toasts sit bottom-centre.
 local U = __import("core/util")
 local Config = __import("core/config")
@@ -17,9 +17,10 @@ local Logo = __import("core/logo")
 
 local new, corner, tween, pad = U.new, U.corner, U.tween, U.pad
 local label = Controls.label
+local Quint, Sine = Enum.EasingStyle.Quint, Enum.EasingStyle.Sine
 
-local HEAD, SIDE, GAP = 54, 196, 12
-local ROW_H = 34
+local HEAD, SIDE, GAP = 56, 200, 12
+local ROW_H, TAB_H, TAB_GAP = 34, 34, 3
 
 local Window = {}
 Window.__index = Window
@@ -31,8 +32,8 @@ local function hair(parent, props)
 	Theme.bind(f, "BackgroundColor3", "stroke")
 	return f
 end
-local function stroke(parent, token, transp)
-	local st = U.stroke(Theme.c[token or "stroke"], transp); st.Parent = parent
+local function stroke(parent, token)
+	local st = U.stroke(Theme.c[token or "stroke"]); st.Parent = parent
 	Theme.bind(st, "Color", token or "stroke")
 	return st
 end
@@ -44,22 +45,28 @@ end
 local function vlist(parent, padding)
 	return new("UIListLayout", { Padding = UDim.new(0, padding or 0), SortOrder = Enum.SortOrder.LayoutOrder, Parent = parent })
 end
--- accent gradient (top-left a little brighter -> bottom-right a little darker)
-local function accentFill(f)
-	local g = new("UIGradient", { Rotation = 25, Parent = f })
-	local function paint()
-		local a = Theme.c.accent
-		g.Color = ColorSequence.new(a:Lerp(Color3.new(1, 1, 1), 0.12), a:Lerp(Color3.new(0, 0, 0), 0.22))
-	end
-	paint()
-	Theme.onChange(paint)
-	return g
+
+-- Fade `inst` through a CanvasGroup: it is moved into `group` for the animation and back to `home` afterwards.
+local function fadeThrough(self, key, inst, home, group, show, dur, offset)
+	self.fadeTok = self.fadeTok or {}
+	local tok = {}
+	self.fadeTok[key] = tok
+	inst.Parent = group
+	group.Visible = true
+	group.GroupTransparency = show and 1 or 0
+	if offset then group.Position = show and offset or UDim2.new() end
+	tween(group, dur, { GroupTransparency = show and 0 or 1, Position = (show or not offset) and UDim2.new() or offset }, Quint)
+	task.delay(dur + 0.02, function()
+		if self.fadeTok[key] ~= tok then return end
+		inst.Parent = home
+		group.Visible = false
+	end)
 end
 
 function Window.new(opts)
 	local self = setmetatable({
 		maid = Maid.new(), pages = {}, pageById = {}, cards = {}, current = nil, query = "", visible = true, capturing = false,
-		scale = 1, userScale = 1,
+		scale = 1, userScale = 1, sideY = 0, fadeTok = {},
 	}, Window)
 	local maid = self.maid
 
@@ -67,20 +74,18 @@ function Window.new(opts)
 	self.gui = gui
 	self.backdrop = new("Frame", { Name = "Dim", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.55,
 		BorderSizePixel = 0, ZIndex = 0, Parent = gui })
-	local holder = new("Frame", { Name = "Root", Size = UDim2.fromOffset(940, 600), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	local holder = new("Frame", { Name = "Root", Size = UDim2.fromOffset(960, 610), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 		BackgroundTransparency = 1, Parent = gui })
 	self.holder = holder
 	self.uiScale = new("UIScale", { Parent = holder })
+	-- a Modal button frees the mouse while the menu is open (the game locks it in shoulder view)
 	new("TextButton", { Modal = true, BackgroundTransparency = 1, Text = "", Size = UDim2.fromOffset(0, 0), Parent = holder })
 
-	for i = 1, 3 do
-		new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 5), Size = UDim2.new(1, i * 10, 1, i * 10),
-			BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.8 + i * 0.05, BorderSizePixel = 0, ZIndex = 0, Parent = holder }, { corner(16 + i * 4) })
-	end
 	local root = new("Frame", { Name = "Window", Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, ClipsDescendants = true, Parent = holder }, { corner(16) })
 	Theme.bind(root, "BackgroundColor3", "bg")
-	stroke(root, "accentLine", 0.35)
+	stroke(root, "strokeHi")
 	self.root = root
+	self.rootFade = new("CanvasGroup", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = holder })
 
 	self:_buildHeader(opts)
 	self:_buildSidebar()
@@ -98,87 +103,89 @@ function Window.new(opts)
 end
 
 -- HEADER -----------------------------------------------------------------------------------------------------------------------------
-local function headButton(parent, txt, x, onClick)
-	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, x, 0.5, 0), Size = UDim2.fromOffset(30, 30), AutoButtonColor = false,
-		Text = "", BorderSizePixel = 0, Parent = parent }, { corner(8) })
-	Theme.bind(b, "BackgroundColor3", "panel")
-	stroke(b)
-	local t = label(b, txt, 16, "sub", Theme.font, Enum.TextXAlignment.Center); t.Size = UDim2.fromScale(1, 1)
-	b.MouseEnter:Connect(function() tween(b, 0.12, { BackgroundColor3 = Theme.c.hover }); t.TextColor3 = Theme.c.text end)
-	b.MouseLeave:Connect(function() tween(b, 0.12, { BackgroundColor3 = Theme.c.panel }); t.TextColor3 = Theme.c.sub end)
-	b.MouseButton1Click:Connect(onClick)
-	return b
-end
-
 function Window:_buildHeader(opts)
 	local head = new("Frame", { Size = UDim2.new(1, 0, 0, HEAD), BackgroundTransparency = 1, Parent = self.root })
 	self.head = head
-	Logo.Make(head, 30, UDim2.fromOffset(16, 12))
-	local name = label(head, "Scrdsx", 18, "text", Theme.bold); name.Position = UDim2.fromOffset(54, 9); name.Size = UDim2.fromOffset(150, 22)
-	local sub = label(head, "FLING THINGS AND PEOPLE", 9.5, "accentText", Theme.semi); sub.Position = UDim2.fromOffset(55, 30); sub.Size = UDim2.fromOffset(180, 12)
+	Logo.Make(head, 26, UDim2.fromOffset(20, 15))
+	local brand = new("Frame", { Position = UDim2.fromOffset(56, 0), Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1,
+		Parent = head })
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 10), Parent = brand })
+	local name = label(brand, "Scrdsx", 17, "text", Theme.semi); name.Size = UDim2.fromOffset(0, 22)
+	name.AutomaticSize = Enum.AutomaticSize.X; name.TextTruncate = Enum.TextTruncate.None
+	local ver = new("Frame", { Size = UDim2.fromOffset(0, 20), AutomaticSize = Enum.AutomaticSize.X, BorderSizePixel = 0, Parent = brand }, { corner(10), pad(8, 8, 0, 0) })
+	Theme.bind(ver, "BackgroundColor3", "panel"); stroke(ver)
+	local vl = label(ver, "Fling Things and People  " .. (opts.version or ""), 10.5, "sub", Theme.font, Enum.TextXAlignment.Center)
+	vl.Size = UDim2.fromOffset(0, 20); vl.AutomaticSize = Enum.AutomaticSize.X; vl.TextTruncate = Enum.TextTruncate.None
 
-	headButton(head, "×", -14, function() self:setVisible(false) end)
-	headButton(head, "–", -50, function() self:setVisible(false) end)
+	-- close
+	local close = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -16, 0.5, 0), Size = UDim2.fromOffset(28, 28), AutoButtonColor = false,
+		Text = "", BorderSizePixel = 0, Parent = head }, { corner(14) })
+	Theme.bind(close, "BackgroundColor3", "panel")
+	local cx = label(close, "×", 18, "sub", Theme.font, Enum.TextXAlignment.Center); cx.Size = UDim2.fromScale(1, 1)
+	close.MouseEnter:Connect(function() tween(close, 0.15, { BackgroundColor3 = Theme.c.hover }); tween(cx, 0.15, { TextColor3 = Theme.c.text }) end)
+	close.MouseLeave:Connect(function() tween(close, 0.15, { BackgroundColor3 = Theme.c.panel }); tween(cx, 0.15, { TextColor3 = Theme.c.sub }) end)
+	close.MouseButton1Click:Connect(function() self:setVisible(false) end)
 
-	-- version pill in the accent
-	local ver = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -88, 0.5, 0), Size = UDim2.fromOffset(0, 30), AutomaticSize = Enum.AutomaticSize.X,
-		BorderSizePixel = 0, Parent = head }, { corner(8), pad(10, 12, 0, 0) })
-	Theme.bind(ver, "BackgroundColor3", "accentSoft")
-	stroke(ver, "accentLine")
-	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 6), Parent = ver })
-	local vi = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(14, 14), Parent = ver })
-	icon(vi, 13, 14, UDim2.fromOffset(0, 0), "accent")
-	local vl = label(ver, (opts.version or ""):upper(), 11.5, "accentText", Theme.semi); vl.Size = UDim2.fromOffset(0, 30)
-	vl.AutomaticSize = Enum.AutomaticSize.X; vl.TextTruncate = Enum.TextTruncate.None
-
-	-- active count
-	local act = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -196, 0.5, 0), Size = UDim2.fromOffset(0, 30),
-		AutomaticSize = Enum.AutomaticSize.X, BorderSizePixel = 0, Parent = head }, { corner(8), pad(10, 10, 0, 0) })
-	Theme.bind(act, "BackgroundColor3", "panel"); stroke(act)
-	local al = label(act, "0 active", 11.5, "sub", Theme.font, Enum.TextXAlignment.Center)
-	al.Size = UDim2.fromOffset(0, 30); al.AutomaticSize = Enum.AutomaticSize.X; al.TextTruncate = Enum.TextTruncate.None
-	self.activeLabel = al
-
-	-- search (centre)
-	local sb = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 40, 0.5, 0), Size = UDim2.fromOffset(250, 30), BorderSizePixel = 0,
-		Parent = head }, { corner(8) })
+	-- search (widens a little while you type in it)
+	local sb = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -54, 0.5, 0), Size = UDim2.fromOffset(220, 30), BorderSizePixel = 0,
+		Parent = head }, { corner(15) })
 	Theme.bind(sb, "BackgroundColor3", "panel")
 	local sbSt = stroke(sb)
 	local g = label(sb, "⌕", 15, "dim", Theme.font, Enum.TextXAlignment.Center); g.Position = UDim2.fromOffset(6, 0); g.Size = UDim2.fromOffset(22, 30)
 	local box = new("TextBox", { Position = UDim2.fromOffset(30, 0), Size = UDim2.new(1, -40, 1, 0), BackgroundTransparency = 1, Font = Theme.font, TextSize = 12,
 		TextXAlignment = Enum.TextXAlignment.Left, PlaceholderText = "Search features...", ClearTextOnFocus = false, Text = "", Parent = sb })
 	Theme.bind(box, "TextColor3", "text"); Theme.bind(box, "PlaceholderColor3", "dim")
-	box.Focused:Connect(function() sbSt.Color = Theme.c.accentLine end)
-	box.FocusLost:Connect(function() sbSt.Color = Theme.c.stroke end)
+	box.Focused:Connect(function()
+		tween(sbSt, 0.18, { Color = Theme.c.strokeHi }); tween(sb, 0.25, { Size = UDim2.fromOffset(260, 30) })
+	end)
+	box.FocusLost:Connect(function()
+		tween(sbSt, 0.18, { Color = Theme.c.stroke })
+		if box.Text == "" then tween(sb, 0.25, { Size = UDim2.fromOffset(220, 30) }) end
+	end)
 	box:GetPropertyChangedSignal("Text"):Connect(function()
 		self.query = box.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
-		self:_filter()
+		self:_filter(true)
 	end)
 	self.search = box
+
+	-- "N active" (sits left of the search box and moves with it)
+	local act = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(0, -10, 0.5, 0), Size = UDim2.fromOffset(0, 24),
+		AutomaticSize = Enum.AutomaticSize.X, BorderSizePixel = 0, Parent = sb }, { corner(12), pad(10, 10, 0, 0) })
+	Theme.bind(act, "BackgroundColor3", "panel"); stroke(act)
+	local al = label(act, "0 active", 11.5, "sub", Theme.font, Enum.TextXAlignment.Center)
+	al.Size = UDim2.fromOffset(0, 24); al.AutomaticSize = Enum.AutomaticSize.X; al.TextTruncate = Enum.TextTruncate.None
+	self.activeLabel = al
 
 	hair(self.root, { Position = UDim2.fromOffset(0, HEAD), Size = UDim2.new(1, 0, 0, 1) })
 end
 
 -- SIDEBAR ----------------------------------------------------------------------------------------------------------------------------
 function Window:_buildSidebar()
-	local side = new("Frame", { Position = UDim2.fromOffset(0, HEAD + 1), Size = UDim2.new(0, SIDE, 1, -(HEAD + 1)), BorderSizePixel = 0, Parent = self.root })
-	Theme.bind(side, "BackgroundColor3", "bgLow")
+	local side = new("Frame", { Position = UDim2.fromOffset(0, HEAD + 1), Size = UDim2.new(0, SIDE, 1, -(HEAD + 1)), BackgroundTransparency = 1, Parent = self.root })
 	hair(self.root, { Position = UDim2.fromOffset(SIDE, HEAD + 1), Size = UDim2.new(0, 1, 1, -(HEAD + 1)) })
-	local list = new("ScrollingFrame", { Position = UDim2.fromOffset(10, 8), Size = UDim2.new(1, -20, 1, -82), BackgroundTransparency = 1, BorderSizePixel = 0,
-		ScrollBarThickness = 0, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Parent = side })
-	vlist(list, 5)
+	-- the sliding highlight sits under the tab rows
+	local sel = new("Frame", { Position = UDim2.fromOffset(12, 10), Size = UDim2.new(1, -24, 0, TAB_H), BorderSizePixel = 0, Visible = false, Parent = side },
+		{ corner(9) })
+	Theme.bind(sel, "BackgroundColor3", "panel")
+	local selBar = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(3, 14), BorderSizePixel = 0,
+		Parent = sel }, { corner(2) })
+	Theme.bind(selBar, "BackgroundColor3", "accent")
+	self.sel, self.selBar = sel, selBar
+
+	local list = new("Frame", { Position = UDim2.fromOffset(12, 10), Size = UDim2.new(1, -24, 1, -90), BackgroundTransparency = 1, Parent = side })
+	vlist(list, TAB_GAP)
 	self.sideList = list
 	self.sections, self.sectionCount = {}, 0
 
-	local acc = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 10, 1, -10), Size = UDim2.new(1, -20, 0, 54), BorderSizePixel = 0,
-		Parent = side }, { corner(10) })
+	-- account block
+	local acc = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 12, 1, -12), Size = UDim2.new(1, -24, 0, 56), BorderSizePixel = 0,
+		Parent = side }, { corner(12) })
 	Theme.bind(acc, "BackgroundColor3", "panel"); stroke(acc)
-	local av = new("ImageLabel", { Position = UDim2.fromOffset(9, 9), Size = UDim2.fromOffset(36, 36), BorderSizePixel = 0, Parent = acc }, { corner(18) })
+	local av = new("ImageLabel", { Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(36, 36), BorderSizePixel = 0, Parent = acc }, { corner(18) })
 	Theme.bind(av, "BackgroundColor3", "elem")
-	local avs = stroke(av, "accent"); avs.Thickness = 1.5
 	pcall(function() av.Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(U.lp.UserId) end)
-	local nm = label(acc, U.lp.DisplayName, 12.5, "text", Theme.semi); nm.Position = UDim2.fromOffset(53, 9); nm.Size = UDim2.new(1, -60, 0, 18)
-	local st = label(acc, "", 10.5, "sub"); st.Position = UDim2.fromOffset(53, 27); st.Size = UDim2.new(1, -60, 0, 16); st.RichText = true
+	local nm = label(acc, U.lp.DisplayName, 12.5, "text", Theme.semi); nm.Position = UDim2.fromOffset(54, 10); nm.Size = UDim2.new(1, -62, 0, 18)
+	local st = label(acc, "", 10.5, "sub"); st.Position = UDim2.fromOffset(54, 28); st.Size = UDim2.new(1, -62, 0, 16); st.RichText = true
 	self.statusLabel = st
 end
 
@@ -186,9 +193,11 @@ function Window:_section(name)
 	local s = self.sections[name]
 	if s then return s end
 	local base = self.sectionCount * 100
+	local h = self.sectionCount == 0 and 22 or 34
 	local l = label(self.sideList, name, 9.5, "dim", Theme.semi)
-	l.Size = UDim2.new(1, 0, 0, self.sectionCount == 0 and 16 or 26); l.TextYAlignment = Enum.TextYAlignment.Bottom; l.LayoutOrder = base
-	pad(8, 0, 0, 2).Parent = l
+	l.Size = UDim2.new(1, 0, 0, h); l.TextYAlignment = Enum.TextYAlignment.Bottom; l.LayoutOrder = base
+	pad(10, 0, 0, 6).Parent = l
+	self.sideY = self.sideY + h + TAB_GAP
 	self.sectionCount = self.sectionCount + 1
 	s = { base = base, n = 0 }
 	self.sections[name] = s
@@ -197,33 +206,38 @@ end
 
 function Window:addPage(p)
 	local idx = #self.pages + 1
-	local sec = self:_section(p.section or "FEATURES")
+	local sec = self:_section(p.section or "MODULES")
 	sec.n = sec.n + 1
-	local page = { id = p.id, name = p.name, subtitle = p.subtitle or "", iconIndex = p.icon, index = idx, count = 0, groups = {}, weight = { 0, 0 } }
+	local page = { id = p.id, name = p.name, subtitle = p.subtitle or "", iconIndex = p.icon, index = idx, count = 0, groups = {}, weight = { 0, 0 },
+		y = self.sideY }
+	self.sideY = self.sideY + TAB_H + TAB_GAP
 	self.pages[idx] = page
 	self.pageById[p.id] = page
 
-	local b = new("TextButton", { Size = UDim2.new(1, 0, 0, 38), AutoButtonColor = false, Text = "", BorderSizePixel = 0,
+	local b = new("TextButton", { Size = UDim2.new(1, 0, 0, TAB_H), AutoButtonColor = false, Text = "", BorderSizePixel = 0, BackgroundTransparency = 1,
 		LayoutOrder = sec.base + sec.n, Parent = self.sideList }, { corner(9) })
 	Theme.bind(b, "BackgroundColor3", "panel")
-	local bst = stroke(b)
-	local fill = new("Frame", { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Visible = false, BackgroundColor3 = Color3.new(1, 1, 1), Parent = b }, { corner(9) })
-	accentFill(fill)
-	local ic = p.icon and icon(b, p.icon, 16, UDim2.fromOffset(13, 11), "sub")
-	if ic then ic.ZIndex = 2 end
-	local t = label(b, p.name, 13, "sub", Theme.semi); t.Position = UDim2.fromOffset(ic and 40 or 14, 0); t.Size = UDim2.new(1, -78, 1, 0); t.ZIndex = 2
-	local c = label(b, "", 11, "dim", Theme.font, Enum.TextXAlignment.Right); c.AnchorPoint = Vector2.new(1, 0)
-	c.Position = UDim2.new(1, -12, 0, 0); c.Size = UDim2.fromOffset(30, 38); c.ZIndex = 2
-	page.btn, page.text, page.fill, page.iconImg, page.countLabel, page.stroke = b, t, fill, ic, c, bst
+	local ic = p.icon and icon(b, p.icon, 15, UDim2.fromOffset(13, 9), "sub")
+	local t = label(b, p.name, 12.5, "sub", Theme.font); t.Position = UDim2.fromOffset(ic and 38 or 14, 0); t.Size = UDim2.new(1, -80, 1, 0)
+	local c = label(b, "", 11.5, "dim", Theme.font, Enum.TextXAlignment.Right); c.AnchorPoint = Vector2.new(1, 0)
+	c.Position = UDim2.new(1, -12, 0, 0); c.Size = UDim2.fromOffset(30, TAB_H)
+	page.btn, page.text, page.iconImg, page.countLabel = b, t, ic, c
 	b.MouseButton1Click:Connect(function() self:setPage(p.id) end)
-	b.MouseEnter:Connect(function() if self.current ~= page then tween(b, 0.12, { BackgroundColor3 = Theme.c.hover }) end end)
-	b.MouseLeave:Connect(function() if self.current ~= page then tween(b, 0.12, { BackgroundColor3 = Theme.c.panel }) end end)
+	b.MouseEnter:Connect(function()
+		if self.current == page then return end
+		tween(b, 0.15, { BackgroundTransparency = 0.6 }); tween(t, 0.15, { TextColor3 = Theme.c.text })
+	end)
+	b.MouseLeave:Connect(function()
+		if self.current == page then return end
+		tween(b, 0.15, { BackgroundTransparency = 1 }); tween(t, 0.15, { TextColor3 = Theme.c.sub })
+	end)
 
-	-- this tab's content: a header (shown while searching) + two columns
+	-- this tab's content: a header (shown while searching) + two columns of section cards
 	local holder = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = false,
 		LayoutOrder = idx, Parent = self.pagesHolder })
-	vlist(holder, 8)
-	local ph = label(holder, p.name:upper(), 11, "accentText", Theme.semi); ph.Size = UDim2.new(1, 0, 0, 16); ph.LayoutOrder = 0; ph.Visible = false
+	vlist(holder, 10)
+	local ph = label(holder, p.name, 12, "sub", Theme.semi); ph.Size = UDim2.new(1, 0, 0, 16); ph.LayoutOrder = 0; ph.Visible = false
+	pad(2, 0, 0, 0).Parent = ph
 	local cols = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 1, Parent = holder })
 	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, GAP), SortOrder = Enum.SortOrder.LayoutOrder, Parent = cols })
 	page.cols = {}
@@ -239,19 +253,30 @@ end
 function Window:setPage(id)
 	local page = self.pageById[id]
 	if not page then return end
+	local first = self.current == nil
+	if self.current == page and self.query == "" then return end
 	self.current = page
 	for _, p in ipairs(self.pages) do
 		local on = p == page
-		p.fill.Visible = on
-		p.stroke.Color = on and Theme.c.accentLine or Theme.c.stroke
-		p.btn.BackgroundColor3 = Theme.c.panel
-		p.text.TextColor3 = on and Theme.c.onAccent or Theme.c.sub
-		p.countLabel.TextColor3 = on and Theme.c.onAccent or Theme.c.dim
-		if p.iconImg then p.iconImg.ImageColor3 = on and Theme.c.onAccent or Theme.c.sub end
+		tween(p.btn, 0.15, { BackgroundTransparency = 1 })
+		tween(p.text, 0.2, { TextColor3 = on and Theme.c.text or Theme.c.sub })
+		p.text.Font = on and Theme.semi or Theme.font
+		if p.iconImg then tween(p.iconImg, 0.2, { ImageColor3 = on and Theme.c.text or Theme.c.sub }) end
+	end
+	-- slide the highlight to the tab; its accent bar stretches on the way
+	local to = UDim2.new(0, 12, 0, 10 + page.y)
+	if first or not self.sel.Visible then
+		self.sel.Visible = true
+		self.sel.Position = to
+	else
+		tween(self.sel, 0.28, { Position = to }, Quint)
+		self.selBar.Size = UDim2.fromOffset(3, 22)
+		tween(self.selBar, 0.35, { Size = UDim2.fromOffset(3, 14) }, Quint)
 	end
 	if self.query ~= "" then self.search.Text = "" end
-	self:_filter()
+	self:_filter(false)
 	self.grid.CanvasPosition = Vector2.zero
+	if not first then self:_pageFade() end
 end
 
 -- CONTENT ----------------------------------------------------------------------------------------------------------------------------
@@ -259,28 +284,41 @@ function Window:_buildContent()
 	local content = new("Frame", { Position = UDim2.fromOffset(SIDE + 1, HEAD + 1), Size = UDim2.new(1, -(SIDE + 1), 1, -(HEAD + 1)), BackgroundTransparency = 1,
 		ClipsDescendants = true, Parent = self.root })
 	self.content = content
-	local grid = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, -28), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Parent = content })
-	Theme.bind(grid, "ScrollBarImageColor3", "accentLine")
-	pad(14, 16, 14, 16).Parent = grid
+	local grid = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, -30), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y, Parent = content })
+	Theme.bind(grid, "ScrollBarImageColor3", "strokeHi")
+	pad(16, 16, 16, 16).Parent = grid
 	self.grid = grid
+	self.gridFade = new("CanvasGroup", { Size = UDim2.new(1, 0, 1, -30), BackgroundTransparency = 1, Visible = false, Parent = content })
 	local pages = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = grid })
-	vlist(pages, 18)
+	vlist(pages, 20)
 	self.pagesHolder = pages
 	self.empty = label(content, "Nothing here.", 12.5, "dim", Theme.font, Enum.TextXAlignment.Center)
-	self.empty.Position = UDim2.fromOffset(0, 40); self.empty.Size = UDim2.new(1, 0, 0, 20); self.empty.Visible = false
+	self.empty.Position = UDim2.fromOffset(0, 48); self.empty.Size = UDim2.new(1, 0, 0, 20); self.empty.Visible = false
 
-	-- hint line
-	hair(content, { Position = UDim2.new(0, 0, 1, -28), Size = UDim2.new(1, 0, 0, 1) })
-	local hint = label(content, "", 11, "dim"); hint.Position = UDim2.new(0, 16, 1, -27); hint.Size = UDim2.new(1, -32, 0, 26); hint.RichText = true
+	-- hint line: what the feature under the mouse does
+	hair(content, { Position = UDim2.new(0, 0, 1, -30), Size = UDim2.new(1, 0, 0, 1) })
+	local hint = label(content, "", 11, "dim"); hint.Position = UDim2.new(0, 18, 1, -29); hint.Size = UDim2.new(1, -36, 0, 28); hint.RichText = true
 	self.hint = hint
 end
 
+function Window:_pageFade()
+	fadeThrough(self, "grid", self.grid, self.content, self.gridFade, true, 0.22, UDim2.fromOffset(0, 10))
+end
+
 function Window:_hint(spec)
+	local s
 	if spec then
-		self.hint.Text = ('<font color="#%s"><b>%s</b></font>  ·  %s'):format(U.hex(Theme.c.text), spec.name, spec.desc or "")
+		s = ('<font color="#%s">%s</font>   %s'):format(U.hex(Theme.c.text), spec.name, spec.desc or "")
+	elseif self.query ~= "" then
+		s = "Searching every tab"
 	elseif self.current then
-		self.hint.Text = self.current.subtitle .. "   ·   click a row to toggle it, › opens its settings"
+		s = self.current.subtitle
+	end
+	if s and self.hint.Text ~= s then
+		self.hint.Text = s
+		self.hint.TextTransparency = 0.6
+		tween(self.hint, 0.18, { TextTransparency = 0 })
 	end
 end
 
@@ -302,15 +340,15 @@ function Window:_group(page, name)
 	local col = page.weight[1] <= page.weight[2] and 1 or 2
 	page.weight[col] = page.weight[col] + 1.5 -- the header counts too
 	local card = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0,
-		LayoutOrder = #page.cols[col]:GetChildren(), Parent = page.cols[col] }, { corner(12), pad(10, 10, 10, 10) })
+		LayoutOrder = #page.cols[col]:GetChildren(), Parent = page.cols[col] }, { corner(12), pad(8, 8, 8, 8) })
 	Theme.bind(card, "BackgroundColor3", "panel")
-	stroke(card)
-	vlist(card, 2)
-	local head = new("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = 0, Parent = card })
-	local bar = new("Frame", { Position = UDim2.fromOffset(2, 6), Size = UDim2.fromOffset(3, 14), BorderSizePixel = 0, Parent = head }, { corner(2) })
-	Theme.bind(bar, "BackgroundColor3", "accent")
-	local t = label(head, name, 13, "title", Theme.semi); t.Position = UDim2.fromOffset(13, 0); t.Size = UDim2.new(1, -16, 1, 0)
-	g = { card = card, n = 0, col = col }
+	local st = stroke(card)
+	vlist(card, 0)
+	local head = new("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = 0, Parent = card })
+	local t = label(head, name, 13, "title", Theme.semi); t.Position = UDim2.fromOffset(8, 0); t.Size = UDim2.new(1, -50, 1, 0)
+	local n = label(head, "", 11, "dim", Theme.font, Enum.TextXAlignment.Right); n.AnchorPoint = Vector2.new(1, 0)
+	n.Position = UDim2.new(1, -8, 0, 0); n.Size = UDim2.fromOffset(40, 30)
+	g = { card = card, n = 0, col = col, count = n, stroke = st }
 	page.groups[name] = g
 	return g
 end
@@ -323,78 +361,92 @@ function Window:addFeature(spec)
 	page.countLabel.Text = tostring(page.count)
 	local g = self:_group(page, spec.section or "General")
 	g.n = g.n + 1
+	g.count.Text = tostring(g.n)
 	page.weight[g.col] = page.weight[g.col] + 1
 
 	local block = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = g.n, Parent = g.card })
 	vlist(block, 0)
 	local row = new("TextButton", { Size = UDim2.new(1, 0, 0, ROW_H), AutoButtonColor = false, Text = "", BorderSizePixel = 0, BackgroundTransparency = 1,
-		LayoutOrder = 1, Parent = block }, { corner(7) })
+		LayoutOrder = 1, Parent = block }, { corner(8) })
 	Theme.bind(row, "BackgroundColor3", "hover")
-	if g.n > 1 then hair(row, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 0, 1), BackgroundTransparency = 0.4 }) end
 
 	local hasSettings = #spec.settings > (spec.toggle and 1 or 0) or spec.long ~= nil
-	local rightW = (spec.toggle and 44 or 0) + (hasSettings and 26 or 0)
-	local name = label(row, spec.name, 13, "text", Theme.font); name.Position = UDim2.fromOffset(8, 0); name.Size = UDim2.new(0.55, 0, 1, 0)
+	local rightW = (spec.toggle and 44 or 0) + (hasSettings and 28 or 0)
+	-- the "on" dot eases in and pushes the name over
+	local dot = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 14, 0.5, 0), Size = UDim2.fromOffset(0, 0), BorderSizePixel = 0,
+		Parent = row }, { corner(3) })
+	Theme.bind(dot, "BackgroundColor3", "accent")
+	local name = label(row, spec.name, 13, "text", Theme.font); name.Position = UDim2.fromOffset(10, 0); name.Size = UDim2.new(0.6, 0, 1, 0)
 	local status = label(row, "", 11, "dim", Theme.font, Enum.TextXAlignment.Right); status.AnchorPoint = Vector2.new(1, 0)
-	status.Position = UDim2.new(1, -(rightW + 8), 0, 0); status.Size = UDim2.new(0.45, -(rightW + 8), 1, 0)
+	status.Position = UDim2.new(1, -(rightW + 8), 0, 0); status.Size = UDim2.new(0.42, -(rightW + 8), 1, 0)
 	local keyChip = new("TextLabel", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(rightW + 6), 0.5, 0), Size = UDim2.fromOffset(0, 18),
-		AutomaticSize = Enum.AutomaticSize.X, Font = Theme.semi, TextSize = 10.5, Text = "", BorderSizePixel = 0, Visible = false, Parent = row },
+		AutomaticSize = Enum.AutomaticSize.X, Font = Theme.font, TextSize = 10.5, Text = "", BorderSizePixel = 0, Visible = false, Parent = row },
 		{ corner(5), pad(6, 6, 0, 0) })
-	Theme.bind(keyChip, "BackgroundColor3", "elem"); Theme.bind(keyChip, "TextColor3", "accentText")
+	Theme.bind(keyChip, "BackgroundColor3", "elem"); Theme.bind(keyChip, "TextColor3", "sub")
 
 	local c = { spec = spec, block = block, row = row, status = status, page = page, group = g, open = false,
 		hay = (spec.name .. " " .. (spec.desc or "") .. " " .. (spec.section or "") .. " " .. (spec.keywords or "")):lower() }
 
-	local chev
 	if hasSettings then
-		chev = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(spec.toggle and 46 or 4), 0.5, 0), Size = UDim2.fromOffset(22, 22),
-			AutoButtonColor = false, Text = "›", Font = Theme.semi, TextSize = 17, BackgroundTransparency = 1, BorderSizePixel = 0, Parent = row }, { corner(6) })
-		Theme.bind(chev, "TextColor3", "sub"); Theme.bind(chev, "BackgroundColor3", "elem")
-		chev.MouseEnter:Connect(function() chev.BackgroundTransparency = 0 end)
-		chev.MouseLeave:Connect(function() chev.BackgroundTransparency = 1 end)
+		local chev = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(spec.toggle and 46 or 4), 0.5, 0), Size = UDim2.fromOffset(24, 24),
+			AutoButtonColor = false, BackgroundTransparency = 1, BorderSizePixel = 0, Text = "", Parent = row }, { corner(7) })
+		Theme.bind(chev, "BackgroundColor3", "elem")
+		local arrow = label(chev, "›", 17, "sub", Theme.semi, Enum.TextXAlignment.Center); arrow.Size = UDim2.fromScale(1, 1)
+		arrow.Position = UDim2.fromOffset(0, -1)
+		chev.MouseEnter:Connect(function() tween(chev, 0.15, { BackgroundTransparency = 0 }) end)
+		chev.MouseLeave:Connect(function() tween(chev, 0.15, { BackgroundTransparency = 1 }) end)
 		chev.MouseButton1Click:Connect(function() self:_expand(c, not c.open) end)
+		c.chev, c.arrow = chev, arrow
 	end
-	c.chev = chev
 
-	local function paint()
-		local on = spec.toggle and spec.cfg.enabled
-		name.Font = on and Theme.semi or Theme.font
-		name.TextColor3 = on and Theme.c.accentText or Theme.c.text
+	local lastOn
+	local function paint(animate)
+		local on = spec.toggle and spec.cfg.enabled == true
+		if on ~= lastOn then
+			lastOn = on
+			local t = animate and 0.22 or 0
+			tween(dot, t, { Size = on and UDim2.fromOffset(6, 6) or UDim2.fromOffset(0, 0) }, Quint)
+			tween(name, t, { Position = UDim2.fromOffset(on and 24 or 10, 0), TextColor3 = on and Theme.c.text or Theme.c.text:Lerp(Theme.c.sub, 0.35) }, Quint)
+			name.Font = on and Theme.semi or Theme.font
+		end
 		local hk = spec.cfg.hotkey
 		keyChip.Visible = hk ~= nil and hk ~= "None"
 		if keyChip.Visible then keyChip.Text = Keys.label(hk) end
-		status.Position = UDim2.new(1, -(rightW + 8 + (keyChip.Visible and (keyChip.AbsoluteSize.X + 6) or 0)), 0, 0)
+		local chipW = keyChip.Visible and (keyChip.AbsoluteSize.X / math.max(self.uiScale.Scale, 0.1) + 6) or 0
+		status.Position = UDim2.new(1, -(rightW + 8 + chipW), 0, 0)
 	end
-	Theme.onChange(paint)
+	Theme.onChange(function() lastOn = nil; paint(false) end)
 	if spec.toggle then
-		local sw = Controls.switch(row, UDim2.new(1, -6, 0.5, 0), Vector2.new(1, 0.5))
+		local sw = Controls.switch(row, UDim2.new(1, -8, 0.5, 0), Vector2.new(1, 0.5))
 		sw.set(spec.cfg.enabled)
 		sw.button.MouseButton1Click:Connect(function() Config.set(spec.id, "enabled", not spec.cfg.enabled) end)
-		Config.on(spec.id, "enabled", function(v) sw.set(v, true); paint() end)
+		Config.on(spec.id, "enabled", function(v) sw.set(v, true); paint(true) end)
 		row.MouseButton1Click:Connect(function() Config.set(spec.id, "enabled", not spec.cfg.enabled) end)
 	else
 		row.MouseButton1Click:Connect(function() if hasSettings then self:_expand(c, not c.open) end end)
 	end
-	if spec.cfg.hotkey ~= nil then Config.on(spec.id, "hotkey", function() task.defer(paint) end) end
+	if spec.cfg.hotkey ~= nil then Config.on(spec.id, "hotkey", function() task.defer(paint, false) end) end
 	row.MouseButton2Click:Connect(function() if hasSettings then self:_expand(c, not c.open) end end)
-	row.MouseEnter:Connect(function() tween(row, 0.1, { BackgroundTransparency = 0.35 }); self:_hint(spec) end)
-	row.MouseLeave:Connect(function() tween(row, 0.1, { BackgroundTransparency = 1 }); self:_hint(nil) end)
-	task.defer(paint)
-	c.paint = paint
+	row.MouseEnter:Connect(function() tween(row, 0.15, { BackgroundTransparency = 0.4 }); self:_hint(spec) end)
+	row.MouseLeave:Connect(function() tween(row, 0.2, { BackgroundTransparency = 1 }); self:_hint(nil) end)
+	paint(false)
+	task.defer(paint, false)
 	table.insert(self.cards, c)
 	-- panel-style features (no switch, a few settings) start open
-	if not spec.toggle and hasSettings and #spec.settings <= 4 then task.defer(function() self:_expand(c, true) end) end
+	if not spec.toggle and hasSettings and #spec.settings <= 4 then task.defer(function() self:_expand(c, true, true) end) end
 	return c
 end
 
--- the settings under a row, built the first time it opens
+-- the settings under a row: an inner list inside a clipping wrapper whose height is animated
 function Window:_buildSettings(c)
 	local spec = c.spec
-	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = false, LayoutOrder = 2,
-		Parent = c.block }, { pad(12, 6, 6, 10) })
-	local line = new("Frame", { Position = UDim2.new(0, -4, 0, 0), Size = UDim2.new(0, 1, 1, 0), BorderSizePixel = 0, Parent = f })
-	Theme.bind(line, "BackgroundColor3", "accentLine")
-	vlist(f, 8)
+	local wrap = new("Frame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, ClipsDescendants = true, Visible = false, LayoutOrder = 2,
+		Parent = c.block })
+	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = wrap },
+		{ pad(12, 8, 4, 12) })
+	local line = new("Frame", { Position = UDim2.new(0, -2, 0, 2), Size = UDim2.new(0, 1, 1, -4), BorderSizePixel = 0, Parent = f })
+	Theme.bind(line, "BackgroundColor3", "stroke")
+	vlist(f, 9)
 	local order = 0
 	local function nextOrder() order = order + 1; return order end
 	if spec.long then
@@ -408,18 +460,55 @@ function Window:_buildSettings(c)
 		if ok and el then el.LayoutOrder = nextOrder()
 		elseif not ok then warn("[Scrdsx Fling] control " .. spec.id .. "." .. tostring(s.key or s.name) .. ": " .. tostring(el)) end
 	end
-	c.settingsFrame, c.lives = f, lives
+	c.wrap, c.inner, c.lives = wrap, f, lives
+	-- keep the wrapper as tall as its contents while open (a dropdown opening inside it, text wrapping, ...)
+	f:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		if c.open and not c.animating then wrap.Size = UDim2.new(1, 0, 0, self:_innerHeight(c)) end
+	end)
 end
 
-function Window:_expand(c, open)
-	if open and not c.settingsFrame then self:_buildSettings(c) end
+function Window:_innerHeight(c)
+	local scale = c.row.AbsoluteSize.Y / ROW_H
+	if scale <= 0 then scale = 1 end
+	return math.floor(c.inner.AbsoluteSize.Y / scale + 0.5)
+end
+
+function Window:_expand(c, open, instant)
+	local fresh = open and not c.wrap
+	if fresh then self:_buildSettings(c) end
 	c.open = open
-	if c.settingsFrame then c.settingsFrame.Visible = open end
+	local tok = {}
+	c.animTok = tok
 	if c.chev then
-		c.chev.Rotation = open and 90 or 0
-		c.chev.TextColor3 = open and Theme.c.accent or Theme.c.sub
+		tween(c.chev, 0.25, { Rotation = open and 90 or 0 }, Quint)
+		tween(c.arrow, 0.25, { TextColor3 = open and Theme.c.text or Theme.c.sub })
 	end
-	if open then for _, fn in ipairs(c.lives) do pcall(fn) end end
+	if not c.wrap then return end
+	if open then
+		for _, fn in ipairs(c.lives) do pcall(fn) end
+		c.wrap.Visible = true
+		c.animating = true
+		task.spawn(function()
+			if fresh then U.RunService.Heartbeat:Wait() end -- let the new controls lay out first
+			if c.animTok ~= tok then return end
+			local h = self:_innerHeight(c)
+			local d = instant and 0 or math.clamp(0.16 + h / 1600, 0.18, 0.32)
+			tween(c.wrap, d, { Size = UDim2.new(1, 0, 0, h) }, Quint)
+			task.wait(d)
+			if c.animTok ~= tok then return end
+			c.animating = false
+			c.wrap.Size = UDim2.new(1, 0, 0, self:_innerHeight(c))
+		end)
+	else
+		c.animating = true
+		local d = instant and 0 or 0.2
+		tween(c.wrap, d, { Size = UDim2.new(1, 0, 0, 0) }, Quint)
+		task.delay(d, function()
+			if c.animTok ~= tok then return end
+			c.animating = false
+			c.wrap.Visible = false
+		end)
+	end
 end
 
 -- jump to a feature and open its settings
@@ -429,9 +518,12 @@ function Window:select(spec)
 			if self.query ~= "" then self.search.Text = "" end
 			if not self.current or self.current.id ~= spec.page then self:setPage(spec.page) end
 			self:_expand(c, true)
-			task.defer(function()
-				local y = c.block.AbsolutePosition.Y - self.grid.AbsolutePosition.Y + self.grid.CanvasPosition.Y - 20
-				self.grid.CanvasPosition = Vector2.new(0, math.max(0, y))
+			task.delay(0.05, function()
+				local y = c.block.AbsolutePosition.Y - self.grid.AbsolutePosition.Y
+				local scale = c.row.AbsoluteSize.Y / ROW_H
+				if scale <= 0 then scale = 1 end
+				local target = math.max(0, self.grid.CanvasPosition.Y + y / scale - 24)
+				tween(self.grid, 0.3, { CanvasPosition = Vector2.new(0, target) }, Quint)
 			end)
 			return
 		end
@@ -439,7 +531,7 @@ function Window:select(spec)
 end
 
 -- FILTER / LIVE TEXT -----------------------------------------------------------------------------------------------------------------
-function Window:_filter()
+function Window:_filter(fromSearch)
 	local q = self.query
 	local total = 0
 	local pageHits, groupHits = {}, {}
@@ -462,6 +554,10 @@ function Window:_filter()
 	self.empty.Text = q ~= "" and ("Nothing matches \"" .. q .. "\"") or "Nothing here."
 	self.empty.Visible = total == 0
 	self:_hint(nil)
+	if fromSearch then
+		self.grid.CanvasPosition = Vector2.zero
+		self:_pageFade()
+	end
 end
 
 function Window:_tick()
@@ -477,7 +573,8 @@ function Window:_tick()
 			if c.open and c.lives then for _, fn in ipairs(c.lives) do pcall(fn) end end
 		end
 	end
-	self.activeLabel.Text = active .. " active"
+	local a = active .. " active"
+	if self.activeLabel.Text ~= a then self.activeLabel.Text = a end
 	if self.statusFn then
 		local ok, s = pcall(self.statusFn)
 		if ok and s and self.statusLabel.Text ~= s then self.statusLabel.Text = s end
@@ -488,28 +585,41 @@ function Window:setStatusSource(fn) self.statusFn = fn end
 
 -- VISIBILITY / DRAG / SCALE ----------------------------------------------------------------------------------------------------------
 function Window:setVisible(v)
+	if v == self.visible and self.holder.Visible == v then return end
 	self.visible = v
-	self.backdrop.Visible = v and self.dim ~= false
+	local dimOn = self.dim ~= false
 	if v then
 		self.holder.Visible = true
-		self.uiScale.Scale = self.scale * 0.97
-		tween(self.uiScale, 0.18, { Scale = self.scale }, Enum.EasingStyle.Quint)
+		self.backdrop.Visible = dimOn
+		self.backdrop.BackgroundTransparency = 1
+		tween(self.backdrop, 0.25, { BackgroundTransparency = 0.55 }, Sine)
+		self.uiScale.Scale = self.scale * 0.96
+		tween(self.uiScale, 0.3, { Scale = self.scale }, Quint)
+		fadeThrough(self, "root", self.root, self.holder, self.rootFade, true, 0.22)
 		self:_tick()
 	else
-		self.holder.Visible = false
+		tween(self.backdrop, 0.18, { BackgroundTransparency = 1 }, Sine)
+		tween(self.uiScale, 0.18, { Scale = self.scale * 0.97 }, Quint)
+		fadeThrough(self, "root", self.root, self.holder, self.rootFade, false, 0.16)
+		local tok = self.fadeTok.root
+		task.delay(0.18, function()
+			if self.visible or self.fadeTok.root ~= tok then return end
+			self.holder.Visible = false
+			self.backdrop.Visible = false
+		end)
 	end
 	if self.onVisible then pcall(self.onVisible, v) end
 end
 
 function Window:toggle() self:setVisible(not self.visible) end
 
--- about 72% x 80% of the screen, capped at 1020 x 640, never below 780 x 480 (then the whole window scales down)
+-- Herbata's sizing: about 74% x 78% of the screen, capped at 1000 x 620, never below 780 x 480 (then it scales down instead).
 function Window:_autoScale()
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1600, 900)
 	local us = self.userScale
-	local w = math.clamp(vp.X * 0.72 / us, 780, 1020)
-	local h = math.clamp(vp.Y * 0.8 / us, 480, 640)
+	local w = math.clamp(vp.X * 0.74 / us, 780, 1000)
+	local h = math.clamp(vp.Y * 0.78 / us, 480, 620)
 	local fit = math.min(1, vp.X * 0.96 / (w * us), vp.Y * 0.92 / (h * us))
 	self.holder.Size = UDim2.fromOffset(w, h)
 	self.scale = us * fit
@@ -534,7 +644,8 @@ function Window:_bindDrag()
 		if not dragging then return end
 		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
 		local d = input.Position - start
-		self.holder.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+		local goal = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+		tween(self.holder, 0.08, { Position = goal }, Sine) -- a touch of smoothing
 	end))
 	self.maid:give(U.UIS.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
@@ -556,7 +667,7 @@ function Window:notify(text, kind, secs)
 	local card = new("Frame", { Size = UDim2.fromOffset(0, 0), AutomaticSize = Enum.AutomaticSize.XY, BorderSizePixel = 0, BackgroundTransparency = 1,
 		LayoutOrder = self.toastN, Parent = self.toasts }, { corner(10), pad(14, 14, 8, 8) })
 	Theme.bind(card, "BackgroundColor3", "bg")
-	local st = stroke(card, "accentLine")
+	local st = stroke(card, "strokeHi")
 	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 9),
 		Parent = card })
 	local dot = new("Frame", { Size = UDim2.fromOffset(6, 6), BorderSizePixel = 0, BackgroundTransparency = 1, Parent = card }, { corner(3) })
