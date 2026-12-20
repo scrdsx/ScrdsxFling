@@ -376,19 +376,19 @@ local function button(parent, spec, sec, ctx)
 	return b
 end
 
+-- info row: accent bar on the left, "Name  value" (value refreshed while it's on screen)
 local function info(parent, spec, sec, ctx)
-	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, Parent = parent }, { corner(6), U.pad(10, 10, 8, 8) })
+	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, Parent = parent }, { corner(6), U.pad(12, 10, 7, 7) })
 	Theme.bind(f, "BackgroundColor3", "row")
-	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = f })
-	if spec.name then
-		local h = label(f, spec.name:upper(), 11, "dim", Theme.semi); h.Size = UDim2.new(1, 0, 0, 14); h.LayoutOrder = 1
-	end
-	local t = label(f, "", 12, "sub", spec.mono and Theme.mono or Theme.font)
+	local bar = new("Frame", { Position = UDim2.new(0, -12, 0, -3), Size = UDim2.new(0, 3, 1, 6), BorderSizePixel = 0, Parent = f }, { corner(2) })
+	Theme.bind(bar, "BackgroundColor3", "accent")
+	local t = label(f, "", 12, "text", spec.mono and Theme.mono or Theme.font)
 	t.Size = UDim2.new(1, 0, 0, 0); t.AutomaticSize = Enum.AutomaticSize.Y; t.TextWrapped = true; t.TextTruncate = Enum.TextTruncate.None
-	t.RichText = true; t.TextYAlignment = Enum.TextYAlignment.Top; t.LayoutOrder = 2
+	t.RichText = true; t.TextYAlignment = Enum.TextYAlignment.Top
 	ctx.live(function()
 		local ok, s = pcall(spec.get, Config.section(sec))
 		s = ok and tostring(s or "") or ("error: " .. tostring(s))
+		if spec.name then s = ('<font color="#%s">%s:</font>  %s'):format(U.hex(Theme.c.sub), spec.name, s) end
 		if t.Text ~= s then t.Text = s end
 	end)
 	return f

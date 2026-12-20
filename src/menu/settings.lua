@@ -15,7 +15,7 @@ Features.add({
 	keywords = "theme color accent scale size key blur",
 	settings = {
 		{ key = "key", type = "keybind", name = "Open / close menu", default = "RightShift" },
-		{ key = "theme", type = "choice", name = "Theme", options = Theme.PRESET_NAMES, default = "Silver" },
+		{ key = "theme", type = "choice", name = "Theme", options = Theme.PRESET_NAMES, default = "Gold" },
 		{ key = "accent", type = "color", name = "Accent", default = Theme.PRESETS[1].accent },
 		{ key = "scale", type = "slider", name = "Size", min = 60, max = 160, step = 5, suffix = "%", default = 100 },
 		{ key = "blur", type = "toggle", name = "Blur the game behind the menu", default = true },

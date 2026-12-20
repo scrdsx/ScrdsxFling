@@ -16,6 +16,7 @@ Theme.mono = pickFont("RobotoMono", Enum.Font.Code)
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 local BG = rgb(17, 20, 28)
 Theme.PRESETS = {
+	{ name = "Gold", accent = rgb(240, 182, 48), bg = rgb(20, 17, 12) },
 	{ name = "Silver", accent = rgb(194, 200, 210), bg = BG },
 	{ name = "Blue", accent = rgb(110, 156, 255), bg = BG },
 	{ name = "Violet", accent = rgb(160, 128, 255), bg = BG },
