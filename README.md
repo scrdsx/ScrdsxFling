@@ -15,7 +15,11 @@ RightShift toggles the menu.
   real grab calls, Q again throws, X drops, I/O distance), Throw aim (ballistic arc with lead), Trajectory preview.
 - **Fling:** Strength (overrides the game's 100 studs/s throw cap), Fling aura (away / void / sky), Custom grab carry settings.
 - **Players:** pick a player -> Fling, Bring, Void, Sky, Go to, Spectate, Loop fling.
-- **Toys:** Toy spawner (in front / at crosshair), Spawn loop, Clear my toys, Pin (freeze held toys in the air to build), Toy ESP.
+- **Toys:** full 220-toy catalog from MenuToysData (price, toy points, owned), searchable spawner, spawn loop, clear my toys,
+  **Toy rig** (long legs you stand on / long legs + arms / long arms / spider / halo / orbit / wings / tail / grab shield),
+  **Builder** (wall, floor, stairs, tower, ring, dome, ball, pyramid, bridge to crosshair, cage that follows a player; ghost
+  preview; save / load builds to `ScrdsxFling/builds`), **Toy storm** (orbit / ram / rain / crush a player with your toys),
+  magnet, Pin, Toy ESP.
 - **Visuals:** ESP (box, name, health, distance, HELD / IN YOUR HANDS / RAGDOLL / AIM / TARGET / FRIEND flags, arrows), chams.
 - **Movement:** speed, fly, noclip, infinite jump, click teleport.
 

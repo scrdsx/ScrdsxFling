@@ -12,6 +12,7 @@ local Net = __import("game/net")
 local Hand = __import("fling/hand")
 local Overlay = __import("ui/overlay")
 local Theme = __import("ui/theme")
+local TD = __import("game/toydata")
 
 local lp = U.lp
 local cfg
@@ -37,6 +38,7 @@ local function spawn(ctx)
 	if not name or name == "(none found)" then ctx.notify("Pick a toy first", "warn", 2); return end
 	task.spawn(function()
 		local ok, res = Net.spawnToy(name, spawnCF(cfg.where))
+		TD.learn(name, res)
 		if ok then ctx.notify("Spawned <b>" .. name .. "</b>", "good", 1.5)
 		elseif res == "YouDontOwnToy" then ctx.notify("You don't own " .. name, "bad", 3)
 		elseif res == "LeaveThePlot" then ctx.notify("Leave the plot you're standing in first", "warn", 3)
@@ -56,7 +58,14 @@ Features.add({
 	long = "Spawns through the game's own toy menu remote. \"At crosshair\" sends a camera position next to the spot you look at, so the toy lands there instead of in front of you (the server may refuse far spots).",
 	keywords = "toy spawn spawner build items",
 	settings = {
-		{ key = "toy", type = "choice", name = "Toy", options = Net.toyNames, default = "(none found)" },
+		{ key = "ownedOnly", type = "toggle", name = "Only toys I own", default = true },
+		{ key = "toy", type = "choice", name = "Toy", options = function() return TD.names(cfg and cfg.ownedOnly) end, label = TD.pretty, default = "PalletLightBrown" },
+		{ type = "info", name = "About it", get = function(c)
+			local i = TD.info(c.toy)
+			if not i then return "not in the catalog" end
+			return ("%s  ·  %s coins  ·  %s toy points  ·  %s\n%s"):format(tostring(i.FakeName), tostring(i.Price), tostring(i.SpacePoints),
+				TD.isOwned(c.toy) and "owned" or (TD.owned and "not owned" or "ownership unknown"), tostring(i.Description or ""))
+		end },
 		{ key = "where", type = "choice", name = "Spawn", options = { "In front", "At crosshair" }, default = "In front" },
 		{ type = "button", name = "Spawn", run = function(_, ctx) spawn(ctx) end },
 		{ type = "button", name = "Clear my toys", danger = true, run = function(_, ctx)
@@ -71,7 +80,7 @@ Features.add({
 		end },
 		{ type = "info", name = "Toy limit", get = limitText },
 	},
-	status = function(c) return c.toy ~= "(none found)" and c.toy or "" end,
+	status = function(c) return c.toy or "" end,
 	start = function(c) cfg = c end,
 })
 
@@ -88,7 +97,7 @@ Features.add({
 		Scheduler.heartbeat("spawnloop", function()
 			if not c.enabled or os.clock() - last < c.every or not cfg then return end
 			last = os.clock()
-			task.spawn(Net.spawnToy, cfg.toy, spawnCF(cfg.where))
+			task.spawn(function() TD.learn(cfg.toy, select(2, Net.spawnToy(cfg.toy, spawnCF(cfg.where)))) end)
 		end, 10)
 	end,
 })

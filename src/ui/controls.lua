@@ -171,6 +171,8 @@ local function segmented(parent, spec, sec, opts)
 	return f
 end
 
+-- long lists (the toy catalog is 220 entries) get a search box and a scrolling list capped at ~10 rows.
+-- spec.label(value) -> display text (optional); the stored value stays the raw option.
 local function dropdown(parent, spec, sec)
 	local f = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 50), AutomaticSize = Enum.AutomaticSize.Y, Parent = parent })
 	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = f })
@@ -179,33 +181,57 @@ local function dropdown(parent, spec, sec)
 	Theme.bind(head, "BackgroundColor3", "elem")
 	hoverable(head, "elem", "hover")
 	local cur = label(head, "", 13, "text"); cur.Position = UDim2.fromOffset(10, 0); cur.Size = UDim2.new(1, -34, 1, 0)
+	cur.TextTruncate = Enum.TextTruncate.AtEnd
 	local arrow = label(head, "▾", 13, "sub", Theme.semi, Enum.TextXAlignment.Center); arrow.AnchorPoint = Vector2.new(1, 0)
 	arrow.Position = UDim2.new(1, -4, 0, 0); arrow.Size = UDim2.fromOffset(24, 28)
-	local list = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, Visible = false, LayoutOrder = 3,
+	local box = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, Visible = false, LayoutOrder = 3,
 		Parent = f }, { corner(6), U.pad(3, 3, 3, 3) })
-	Theme.bind(list, "BackgroundColor3", "panel")
-	local st = U.stroke(Theme.c.stroke); st.Parent = list; Theme.bind(st, "Color", "stroke")
-	new("UIListLayout", { Padding = UDim.new(0, 1), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+	Theme.bind(box, "BackgroundColor3", "panel")
+	local st = U.stroke(Theme.c.stroke); st.Parent = box; Theme.bind(st, "Color", "stroke")
+	new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder, Parent = box })
+	local search = new("TextBox", { Size = UDim2.new(1, 0, 0, 26), BorderSizePixel = 0, Font = Theme.font, TextSize = 12, ClearTextOnFocus = false,
+		PlaceholderText = "search...", Text = "", TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 1, Visible = false, Parent = box },
+		{ corner(5), U.pad(8, 8, 0, 0) })
+	Theme.bind(search, "BackgroundColor3", "elem"); Theme.bind(search, "TextColor3", "text"); Theme.bind(search, "PlaceholderColor3", "dim")
+	local list = new("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, LayoutOrder = 2, Parent = box })
+	Theme.bind(list, "ScrollBarImageColor3", "strokeHi")
+	local lay = new("UIListLayout", { Padding = UDim.new(0, 1), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+	local function text(o) return spec.label and tostring(spec.label(o)) or tostring(o) end
 
-	local function close() list.Visible = false; arrow.Text = "▾" end
-	local function open()
-		for _, c in ipairs(list:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+	local function fill()
+		for _, c in ipairs(list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
 		local value = Config.get(sec, spec.key)
 		local opts = optionsOf(spec)
-		if #opts == 0 then
-			local e = label(list, "  (nothing here yet)", 12, "dim"); e.Size = UDim2.new(1, 0, 0, 24)
+		search.Visible = #opts > 12
+		local q = search.Text:lower()
+		local n = 0
+		for _, o in ipairs(opts) do
+			local t = text(o)
+			if q == "" or t:lower():find(q, 1, true) or tostring(o):lower():find(q, 1, true) then
+				n = n + 1
+				local b = new("TextButton", { Size = UDim2.new(1, -4, 0, 26), AutoButtonColor = false, Text = "", BorderSizePixel = 0, LayoutOrder = n, Parent = list }, { corner(5) })
+				b.BackgroundColor3 = o == value and Theme.c.accentSoft or Theme.c.panel
+				hoverable(b, o == value and "accentSoft" or "panel", "hover")
+				local tl = label(b, t, 13, o == value and "accentText" or "text"); tl.Position = UDim2.fromOffset(8, 0); tl.Size = UDim2.new(1, -16, 1, 0)
+				tl.TextTruncate = Enum.TextTruncate.AtEnd
+				b.MouseButton1Click:Connect(function() Config.set(sec, spec.key, o); box.Visible = false; arrow.Text = "▾" end)
+			end
 		end
-		for i, o in ipairs(opts) do
-			local b = new("TextButton", { Size = UDim2.new(1, 0, 0, 26), AutoButtonColor = false, Text = "", BorderSizePixel = 0, LayoutOrder = i, Parent = list }, { corner(5) })
-			b.BackgroundColor3 = o == value and Theme.c.accentSoft or Theme.c.panel
-			hoverable(b, o == value and "accentSoft" or "panel", "hover")
-			local t = label(b, o, 13, o == value and "accentText" or "text"); t.Position = UDim2.fromOffset(8, 0); t.Size = UDim2.new(1, -16, 1, 0)
-			b.MouseButton1Click:Connect(function() Config.set(sec, spec.key, o); close() end)
+		if n == 0 then
+			local e = label(list, "  (nothing here)", 12, "dim"); e.Size = UDim2.new(1, 0, 0, 24)
 		end
-		list.Visible = true; arrow.Text = "▴"
+		list.Size = UDim2.new(1, 0, 0, math.min(math.max(n, 1), 10) * 27)
 	end
-	head.MouseButton1Click:Connect(function() if list.Visible then close() else open() end end)
-	local function show(v) cur.Text = tostring(v or "") end
+	search:GetPropertyChangedSignal("Text"):Connect(function() if box.Visible then fill() end end)
+	head.MouseButton1Click:Connect(function()
+		if box.Visible then box.Visible = false; arrow.Text = "▾"; return end
+		search.Text = ""
+		fill()
+		box.Visible = true; arrow.Text = "▴"
+	end)
+	local _ = lay
+	local function show(v) cur.Text = v == nil and "" or text(v) end
 	Config.on(sec, spec.key, show)
 	show(Config.get(sec, spec.key))
 	return f

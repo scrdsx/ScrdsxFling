@@ -197,7 +197,7 @@ local function pinCount()
 	return n, live
 end
 Features.add({
-	id = "pin", page = "toys", section = "Build", name = "Pin",
+	id = "pin", page = "toys", section = "Builder", name = "Pin",
 	desc = "Freeze what you're holding in mid-air to build",
 	long = "Hold a toy (with the game's grab or Silent grab), put it where you want, press the pin key: it stays frozen there as long as you still own it. Stack toys into walls, stairs and towers. Someone else grabbing it takes it over.",
 	keywords = "build pin freeze place stack toy",
@@ -216,7 +216,16 @@ Features.add({
 			local p = Hand.anyHeld()
 			if not p then State.notify("Hold something first", "warn", 1.5); return end
 			p = F.assembly(p)
-			if pins[p] then pins[p] = nil; State.notify("Unpinned " .. p.Name, "info", 1.5); return end
+			local Puppet = __import("toys/puppet")
+			local model = p:FindFirstAncestorOfClass("Model")
+			if pins[p] then
+				pins[p] = nil
+				if model and Puppet.claims[model] == "pin" then Puppet.claims[model] = nil end
+				State.notify("Unpinned " .. p.Name, "info", 1.5)
+				return
+			end
+			if model and Puppet.claims[model] and Puppet.claims[model] ~= "pin" then State.notify("That toy is in a build / rig", "warn", 2); return end
+			if model then Puppet.claims[model] = "pin" end
 			pins[p] = p.CFrame
 			if Hand.part and F.assembly(Hand.part) == p then
 				-- keep ownership: our grab lets go locally but never tells the server
