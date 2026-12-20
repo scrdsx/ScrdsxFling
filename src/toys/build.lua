@@ -167,11 +167,12 @@ end
 -- BUILDS -----------------------------------------------------------------------------------------------------------------------------
 -- build = { id, ctl, rel = { CFrame }, origin = CFrame, follow = player | nil, toy, shape }
 local nextId = 0
+local bcfg -- the Builder's settings
 local function startBuild(toy, rel, origin, follow, label)
 	nextId = nextId + 1
 	local b = { id = "build" .. nextId, rel = rel, origin = origin, follow = follow, toy = toy, label = label }
 	b.ctl = Puppet.new(b.id, { solid = true })
-	local have = Puppet.free(b.id, toy)
+	local have = Puppet.free(b.id, toy, not bcfg or bcfg.world)
 	local list = {}
 	for i = 1, math.min(#have, #rel) do list[i] = have[i] end
 	b.ctl:set(list)
@@ -188,15 +189,49 @@ local function startBuild(toy, rel, origin, follow, label)
 	Build.builds[#Build.builds + 1] = b
 	local missing = #rel - #list
 	if missing > 0 then
+		b.spawning = true
 		task.spawn(function()
+			-- out of room: delete spare toys of yours first (Toy tools > Delete spare toys), then spawn the rest
+			if Config.get("toymagnet", "autoDelete") ~= false then Puppet.makeRoom(toy, missing) end
 			local got, why = Puppet.spawn(toy, missing)
 			if #got > 0 then b.ctl:add(got) end
 			if why then State.notify("Builder: " .. tostring(why) .. (" (%d/%d toys)"):format(#b.ctl.list, #rel), "warn", 4) end
+			task.wait(4)
+			b.spawning = false
 		end)
 	end
 	State.notify(("Building <b>%s</b>: %d toys"):format(label, #rel), "good", 2)
 	return b
 end
+
+-- keep builds whole: toys that got destroyed or stolen for good are replaced (free ones first, then spawned)
+local topping = false
+Scheduler.heartbeat("builds.topup", function()
+	if topping then return end
+	for _, b in ipairs(Build.builds) do
+		local missing = #b.rel - #b.ctl.list
+		if missing > 0 then
+			local add = {}
+			for _, m in ipairs(Puppet.free(b.id, b.toy, not bcfg or bcfg.world)) do
+				if #add >= missing then break end
+				if not table.find(b.ctl.list, m) then add[#add + 1] = m end
+			end
+			if #add > 0 then b.ctl:add(add) end
+			missing = missing - #add
+			if missing > 0 and not b.spawning then
+				b.spawning, topping = true, true
+				task.spawn(function()
+					if Config.get("toymagnet", "autoDelete") ~= false then Puppet.makeRoom(b.toy, missing) end
+					local got = Puppet.spawn(b.toy, missing)
+					if #got > 0 then b.ctl:add(got) end
+					task.wait(4)
+					b.spawning, topping = false, false
+				end)
+				return
+			end
+		end
+	end
+end, 0.5)
 
 function Build.releaseAll()
 	for _, b in ipairs(Build.builds) do b.ctl:release() end
@@ -268,6 +303,7 @@ Features.add({
 		{ key = "spacing", type = "slider", name = "Spacing", min = 0.6, max = 2.5, step = 0.05, suffix = "x", default = 1 },
 		{ key = "turn", type = "slider", name = "Turn", min = 0, max = 345, step = 15, suffix = "°", default = 0 },
 		{ key = "preview", type = "toggle", name = "Preview at crosshair", default = true },
+		{ key = "world", type = "toggle", name = "Use loose map toys of that kind too", default = true },
 		{ key = "follow", type = "toggle", name = "Cage follows the player", default = true },
 		{ key = "key", type = "keybind", name = "Build key", default = "None" },
 		{ type = "button", name = "Build at crosshair", run = function(c) Build.build(c) end },
@@ -310,6 +346,7 @@ Features.add({
 	},
 	status = function(c) return c.enabled and (#Build.builds .. " up") or "" end,
 	start = function(c)
+		bcfg = c
 		gfolder = U.new("Folder", { Name = "ScrdsxBuildGhosts", Parent = workspace.CurrentCamera })
 		Scheduler.render("builder.preview", function()
 			if not (c.enabled and c.preview) or c.shape == "Cage" then hideGhosts(1); return end
@@ -345,8 +382,9 @@ function Build.build(c)
 	local rel = layout(c, cell, origin)
 	if #rel == 0 then State.notify("Nothing to build", "warn", 2); return end
 	local room = TD.room(c.toy)
-	if room and room + #Puppet.free("x", c.toy) < #rel then
-		State.notify(("That needs %d toys; your limit fits about %d more"):format(#rel, room), "warn", 3)
+	local have = #Puppet.free("x", c.toy, c.world)
+	if room and room + have < #rel and Config.get("toymagnet", "autoDelete") == false then
+		State.notify(("That needs %d toys; you have %d and room for %d more (turn on Delete spare toys)"):format(#rel, have, room), "warn", 4)
 	end
 	startBuild(c.toy, rel, origin, nil, c.shape)
 end
@@ -411,6 +449,67 @@ Features.add({
 	stop = function() storm:release() end,
 })
 
+-- BOMB RAIN --------------------------------------------------------------------------------------------------------------------------
+-- bombs are toys (BombEvents.BombReplicator in the dump: explode on impact over ~20 studs/s, radius ~10, some destroy themselves).
+-- Spawn them, claim them, park them above the target, then drive them down hard.
+local BOMBS = { "BombMissile", "BombBalloon", "BombDarkMatter", "FireworkMissile", "FireworkSmokeBomb" }
+local bombs = Puppet.new("bombs", { solid = true })
+local bombPhase = {}
+Features.add({
+	id = "bombrain", page = "toys", section = "Attack", name = "Bomb rain",
+	desc = "Spawns bombs over your target and slams them down",
+	long = "Spawns the bomb toy you pick (you have to own it), parks each one above the Players-tab / Aim target and fires it straight down so it blows up on them. Keeps going while it's on, deleting spare toys for room if Toy tools allows it.",
+	keywords = "bomb explode explosion rain missile nuke",
+	settings = {
+		{ key = "bomb", type = "choice", name = "Bomb", options = BOMBS, label = TD.pretty, default = "BombMissile" },
+		{ key = "count", type = "slider", name = "Bombs at once", min = 1, max = 12, step = 1, default = 4 },
+		{ key = "height", type = "slider", name = "Drop height", min = 8, max = 80, step = 2, suffix = " studs", default = 24 },
+		{ key = "speed", type = "slider", name = "Drop speed", min = 30, max = 400, step = 10, suffix = " studs/s", default = 160 },
+	},
+	status = function(c) return c.enabled and (c.bomb .. " " .. bombs.owned) or "" end,
+	start = function(c)
+		local spawning = false
+		Scheduler.heartbeat("bombrain", function()
+			if not c.enabled then return end
+			local plr = pickTarget()
+			local r = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			if not r then bombs:drive(nil); return end
+			-- keep `count` bombs in play
+			local list = {}
+			for _, m in ipairs(bombs.list) do if m.Parent then list[#list + 1] = m end end
+			for _, m in ipairs(Puppet.free("bombs", c.bomb)) do
+				if #list >= c.count then break end
+				if not table.find(list, m) then list[#list + 1] = m end
+			end
+			bombs:set(list)
+			if #list < c.count and not spawning then
+				spawning = true
+				task.spawn(function()
+					if Config.get("toymagnet", "autoDelete") ~= false then Puppet.makeRoom(c.bomb, c.count - #list) end
+					local _, why = Puppet.spawn(c.bomb, c.count - #list, function() return not c.enabled end)
+					if why then State.notify("Bomb rain: " .. tostring(why), "warn", 3) end
+					task.wait(1)
+					spawning = false
+				end)
+			end
+			local tp = r.Position
+			bombs:drive(function(i, e, n)
+				local a = i / math.max(n, 1) * math.pi * 2
+				local over = tp + Vector3.new(math.cos(a) * 2, c.height, math.sin(a) * 2)
+				local ph = bombPhase[e.model] or "park"
+				if ph == "park" then
+					if (e.root.Position - over).Magnitude < 3 then bombPhase[e.model] = "drop" end
+					return CFrame.lookAt(over, tp)
+				end
+				if e.root.Position.Y < tp.Y - 6 then bombPhase[e.model] = "park" end
+				return CFrame.lookAt(e.root.Position, tp), (tp - e.root.Position).Unit * c.speed
+			end)
+		end, 30)
+	end,
+	onToggle = function(on) if not on then bombs:release(); table.clear(bombPhase) end end,
+	stop = function() bombs:release() end,
+})
+
 -- MAGNET / CLEAN-UP ------------------------------------------------------------------------------------------------------------------
 local magnet = Puppet.new("magnet")
 Features.add({
@@ -419,6 +518,7 @@ Features.add({
 	long = "Magnet pulls every free toy you've spawned into a neat pile in front of you (handy before a build). Let go of everything stops the rig, builds, storm and pins from holding toys.",
 	keywords = "magnet bring toys pile release",
 	settings = {
+		{ key = "autoDelete", type = "toggle", name = "Delete spare toys when the limit is full", default = true },
 		{ type = "button", name = "Magnet: bring my toys", run = function(_, ctx)
 			local list = Puppet.free("magnet")
 			if #list == 0 then ctx.notify("No free toys", "warn", 2); return end
@@ -437,13 +537,15 @@ Features.add({
 		{ type = "button", name = "Let go of everything", danger = true, run = function(_, ctx)
 			Build.releaseAll()
 			Puppet.releaseAll()
-			for _, id in ipairs({ "toyrig", "toystorm" }) do
+			for _, id in ipairs({ "toyrig", "toystorm", "bombrain" }) do
 				local f = Features.byId[id]
 				if f and f.cfg.enabled then Config.set(id, "enabled", false) end
 			end
 			ctx.notify("Let go of every toy", "info", 2)
 		end },
-		{ type = "info", name = "Claims", get = function() return ("%d claimed, %d refused"):format(Puppet.stats.claims, Puppet.stats.fails) end },
+		{ type = "info", name = "Claims", get = function()
+			return ("%d claimed, %d refused, %d spare toys deleted"):format(Puppet.stats.claims, Puppet.stats.fails, Puppet.stats.deleted or 0)
+		end },
 	},
 })
 

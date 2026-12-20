@@ -12,7 +12,7 @@ local TD = __import("game/toydata")
 local Hand = __import("fling/hand")
 
 local lp = U.lp
-local Puppet = { claims = {}, stats = { claims = 0, fails = 0 } }
+local Puppet = { claims = {}, stats = { claims = 0, fails = 0, deleted = 0 } }
 
 -- TOY SHAPE ------------------------------------------------------------------------------------------------------------------------
 -- entry = { model, root, fix, len, thick }: fix turns a target CFrame (segment centre, -Z along the limb) into the root CFrame that
@@ -63,15 +63,77 @@ function Puppet.mine()
 	return out
 end
 
--- free = not used by another controller (and not the thing you're holding)
-function Puppet.free(owner, name)
-	local held = Hand.anyHeld()
+-- loose toys that belong to the map (anyone can grab them, they don't count against your limit)
+local WORLD = { "Pallets", "Furniture", "Food", "Cubes" }
+function Puppet.world(name)
 	local out = {}
-	for _, m in ipairs(Puppet.mine()) do
-		local c = Puppet.claims[m]
-		if (c == nil or c == owner) and not (held and held:IsDescendantOf(m)) and (not name or m.Name == name) then out[#out + 1] = m end
+	for _, fname in ipairs(WORLD) do
+		local f = workspace:FindFirstChild(fname)
+		if f then
+			for _, m in ipairs(f:GetChildren()) do
+				if m:IsA("Model") and (not name or m.Name == name) and rootOf(m) then out[#out + 1] = m end
+			end
+		end
 	end
 	return out
+end
+
+-- free = not used by another controller, not held by you or anyone else's grab; your own first, then (world) map toys nearest you
+function Puppet.free(owner, name, world)
+	local held = Hand.anyHeld()
+	local out = {}
+	local function ok(m)
+		local c = Puppet.claims[m]
+		return (c == nil or c == owner) and not (held and held:IsDescendantOf(m)) and (not name or m.Name == name)
+	end
+	for _, m in ipairs(Puppet.mine()) do
+		if ok(m) then out[#out + 1] = m end
+	end
+	if world then
+		local me = F.root()
+		local w = {}
+		for _, m in ipairs(Puppet.world(name)) do
+			if ok(m) then
+				local r = rootOf(m)
+				-- skip ones another player is holding right now
+				if r and not m:FindFirstChild("PartOwner", true) then w[#w + 1] = { m = m, d = me and (r.Position - me.Position).Magnitude or 0 } end
+			end
+		end
+		table.sort(w, function(a, b) return a.d < b.d end)
+		for _, e in ipairs(w) do out[#out + 1] = e.m end
+	end
+	return out
+end
+
+-- make room under the toy limit for `n` more of `name` by destroying your own toys nobody is using (other kinds first).
+-- MenuToys.DestroyToy:FireServer(model) is what the game's toy list sends. Returns how many fit now.
+function Puppet.makeRoom(name, n)
+	local room = TD.room(name)
+	if not room or room >= n then return room end
+	local rem = U.RS:FindFirstChild("MenuToys") and U.RS.MenuToys:FindFirstChild("DestroyToy")
+	if not rem then return room end
+	local held = Hand.anyHeld()
+	local spare = {}
+	for _, m in ipairs(Puppet.mine()) do
+		if Puppet.claims[m] == nil and not (held and held:IsDescendantOf(m)) then spare[#spare + 1] = m end
+	end
+	table.sort(spare, function(a, b) return (a.Name ~= name) and (b.Name == name) end)
+	local need = (n - room) * TD.points(name)
+	local freed = 0
+	for _, m in ipairs(spare) do
+		if freed >= need then break end
+		pcall(rem.FireServer, rem, m)
+		freed = freed + TD.points(m.Name)
+		Puppet.stats.deleted = (Puppet.stats.deleted or 0) + 1
+	end
+	-- wait for the server to update UsedToyPoints
+	local t0 = os.clock()
+	while os.clock() - t0 < 1.5 do
+		task.wait(0.1)
+		local r = TD.room(name)
+		if r and r >= n then return r end
+	end
+	return TD.room(name)
 end
 
 -- spawn `n` of `name` (in front of the camera), one by one; returns the new models. stop() -> true aborts.
@@ -84,6 +146,7 @@ function Puppet.spawn(name, n, stop)
 	for _ = 1, n do
 		if stop and stop() then break end
 		local room = TD.room(name)
+		if room and room < 1 and __import("core/config").get("toymagnet", "autoDelete") ~= false then room = Puppet.makeRoom(name, 1) end
 		if room and room < 1 then why = "toy limit reached"; break end
 		f = f or Net.myToys()
 		local added

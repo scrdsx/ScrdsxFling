@@ -18,7 +18,7 @@ local Window = __import("ui/window")
 -- features register themselves on import; this order is the order of the rows
 for _, m in ipairs({
 	"player/ghost", "player/protect",
-	"fling/grab", "aim/aim", "fling/target", "toys/toys", "toys/body", "toys/build",
+	"fling/grab", "aim/aim", "fling/target", "toys/toys", "toys/body", "toys/build", "world/auto", "world/server",
 	"visuals/esp", "visuals/chams",
 	"movement/move",
 	"menu/settings", "menu/hud",
@@ -41,6 +41,8 @@ for _, p in ipairs({
 	{ id = "fling", name = "Fling", icon = 14, subtitle = "Strength, fling aura and how the custom grab carries" },
 	{ id = "players", name = "Players", icon = 2, subtitle = "Pick someone: fling, bring, void, sky, loop, spectate" },
 	{ id = "toys", name = "Toys", icon = 13, subtitle = "Spawner, toy rig (long legs, wings...), builder, toy storm, pin, toy ESP" },
+	{ id = "auto", name = "Auto", icon = 6, subtitle = "Slot auto-spin, plots, barriers, anti-AFK" },
+	{ id = "server", name = "Server", icon = 16, subtitle = "Hop, rejoin, join and grab alerts" },
 	{ id = "visuals", name = "Visuals", icon = 3, subtitle = "Players through walls" },
 	{ id = "movement", name = "Movement", icon = 7, subtitle = "Speed, fly, noclip, click teleport" },
 	{ id = "settings", name = "Settings", icon = 9, section = "CLIENT", subtitle = "Menu, profiles, interface and performance" },
